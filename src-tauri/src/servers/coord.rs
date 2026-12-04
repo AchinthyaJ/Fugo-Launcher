@@ -55,6 +55,8 @@ pub async fn register_hosted_session(
     online_mode: bool,
     requires_approval: bool,
     max_players: u32,
+    shared_players: &[String],
+    share_all: bool,
     candidates: &[ConnectivityCandidate],
 ) -> Result<CreatedSession, String> {
     let url = format!("{}/v1/sessions", coord_url.trim_end_matches('/'));
@@ -67,6 +69,8 @@ pub async fn register_hosted_session(
         "requires_approval": requires_approval,
         "ttl_seconds": 1800,
         "max_players": max_players,
+        "shared_players": shared_players,
+        "share_all": share_all,
         "candidates": candidates,
     });
     let resp = crate::mc::http()
@@ -95,6 +99,8 @@ pub async fn heartbeat_hosted_session(
     code: &str,
     host_token: &str,
     candidates: Option<&[ConnectivityCandidate]>,
+    shared_players: Option<&[String]>,
+    share_all: Option<bool>,
 ) -> Result<HeartbeatResponse, String> {
     let url = format!(
         "{}/v1/sessions/{}/heartbeat",
@@ -103,6 +109,8 @@ pub async fn heartbeat_hosted_session(
     );
     let body = serde_json::json!({
         "candidates": candidates,
+        "shared_players": shared_players,
+        "share_all": share_all,
         "ttl_seconds": 1800,
     });
     let resp = crate::mc::http()
@@ -374,7 +382,7 @@ pub async fn connect_direct_address(raw_addr: &str) -> Result<JoinSessionResult,
 }
 
 /// Lists running shared server IPs for Fugo players (tunneler/public IP when available, or running not-public status).
-pub async fn list_shared_ips(coord_url: &str) -> Vec<super::SharedServerIp> {
+pub async fn list_shared_ips(coord_url: &str, player_username: Option<&str>) -> Vec<super::SharedServerIp> {
     let mut results = Vec::new();
     let servers = super::load_servers();
     let statuses = super::backends::get_server_statuses();
@@ -452,7 +460,12 @@ pub async fn list_shared_ips(coord_url: &str) -> Vec<super::SharedServerIp> {
         });
     }
 
-    let url = format!("{}/v1/sessions", coord_url.trim_end_matches('/'));
+    let player_q = player_username
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("?player={}", urlencoding::encode(s)))
+        .unwrap_or_default();
+    let url = format!("{}/v1/sessions{player_q}", coord_url.trim_end_matches('/'));
     if let Ok(resp) = crate::mc::http().get(url).timeout(Duration::from_secs(3)).send().await
         && let Ok(ok) = resp.error_for_status()
         && let Ok(val) = ok.json::<serde_json::Value>().await

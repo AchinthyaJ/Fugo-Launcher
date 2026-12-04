@@ -1390,6 +1390,8 @@ address = \"0.0.0.0:19132\"
             custom_binary_path: None,
             resource_mode: super::super::ResourceMode::ClientPriority,
             automation: super::super::AutomationConfig::default(),
+            shared_players: Vec::new(),
+            share_all_fugo: false,
             server_dir: "/tmp/p1".into(),
             created_at: "2026-01-01".into(),
         };

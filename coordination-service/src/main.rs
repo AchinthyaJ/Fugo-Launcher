@@ -34,6 +34,10 @@ pub struct CreateSessionRequest {
     #[serde(default)]
     pub max_players: Option<u32>,
     #[serde(default)]
+    pub shared_players: Vec<String>,
+    #[serde(default)]
+    pub share_all: bool,
+    #[serde(default)]
     pub candidates: Vec<Candidate>,
 }
 
@@ -63,6 +67,8 @@ struct SessionRecord {
     candidates: Vec<Candidate>,
     player_count: u32,
     max_players: u32,
+    shared_players: Vec<String>,
+    share_all: bool,
     expires_at: DateTime<Utc>,
     join_requests: Vec<JoinRequest>,
 }
@@ -150,6 +156,8 @@ pub fn format_code(code: &str) -> String {
 #[derive(Deserialize)]
 struct HeartbeatRequest {
     candidates: Option<Vec<Candidate>>,
+    shared_players: Option<Vec<String>>,
+    share_all: Option<bool>,
     player_count: Option<u32>,
     max_players: Option<u32>,
     ttl_seconds: Option<i64>,
@@ -176,7 +184,7 @@ pub async fn handle_request(
     body: &[u8],
 ) -> (u16, String) {
     let now = Utc::now();
-    let path = path.split('?').next().unwrap_or(path);
+    let (path, query_str) = path.split_once('?').unwrap_or((path, ""));
     let segments: Vec<&str> = path.trim_matches('/').split('/').filter(|s| !s.is_empty()).collect();
 
     if method == "GET" && segments == ["health"] {
@@ -194,9 +202,28 @@ pub async fn handle_request(
         if !st.check_rate(peer_ip, now, 30) {
             return (429, error_json("Rate limit exceeded. Wait a moment."));
         }
+        let requested_player = query_str
+            .split('&')
+            .filter_map(|kv| kv.split_once('='))
+            .find(|(k, _)| *k == "player")
+            .map(|(_, v)| v.replace("%20", " ").trim().to_string())
+            .filter(|s| !s.is_empty());
+
         let sessions: Vec<serde_json::Value> = st
             .sessions
             .values()
+            .filter(|sess| {
+                if sess.share_all {
+                    return true;
+                }
+                if let Some(p) = &requested_player {
+                    return sess
+                        .shared_players
+                        .iter()
+                        .any(|allowed| allowed.eq_ignore_ascii_case(p));
+                }
+                false
+            })
             .map(|sess| {
                 let public_cand = ["tunneler", "upnp_ipv4", "natpmp_ipv4", "ipv6_direct"]
                     .into_iter()
@@ -268,6 +295,8 @@ pub async fn handle_request(
             candidates: req.candidates,
             player_count: 0,
             max_players: req.max_players.unwrap_or(20),
+            shared_players: req.shared_players,
+            share_all: req.share_all,
             expires_at,
             join_requests: Vec::new(),
         };
@@ -329,12 +358,20 @@ pub async fn handle_request(
             }
             let req: HeartbeatRequest = serde_json::from_slice(body).unwrap_or(HeartbeatRequest {
                 candidates: None,
+                shared_players: None,
+                share_all: None,
                 player_count: None,
                 max_players: None,
                 ttl_seconds: None,
             });
             if let Some(c) = req.candidates {
                 sess.candidates = c;
+            }
+            if let Some(sp) = req.shared_players {
+                sess.shared_players = sp;
+            }
+            if let Some(sa) = req.share_all {
+                sess.share_all = sa;
             }
             if let Some(p) = req.player_count {
                 sess.player_count = p;
@@ -561,6 +598,8 @@ mod tests {
             "game_version": "1.21.4",
             "online_mode": true,
             "requires_approval": true,
+            "shared_players": ["Friend1"],
+            "share_all": false,
             "candidates": [{ "kind": "ipv6_direct", "addr": "[2001:db8::1]:25565", "priority": 100 }]
         })
         .to_string();
@@ -604,8 +643,13 @@ mod tests {
         assert_eq!(poll_json["status"], "approved");
         assert_eq!(poll_json["candidates"].as_array().unwrap().len(), 1);
 
-        // List active shared sessions
-        let (status, list_res) = handle_request(state.clone(), ip, "GET", "/v1/sessions", None, &[]).await;
+        // List active shared sessions: hidden from unlisted players, visible to listed Friend1
+        let (status, unlisted_res) = handle_request(state.clone(), ip, "GET", "/v1/sessions?player=Stranger", None, &[]).await;
+        assert_eq!(status, 200);
+        let unlisted_json: serde_json::Value = serde_json::from_str(&unlisted_res).unwrap();
+        assert_eq!(unlisted_json["sessions"].as_array().unwrap().len(), 0);
+
+        let (status, list_res) = handle_request(state.clone(), ip, "GET", "/v1/sessions?player=Friend1", None, &[]).await;
         assert_eq!(status, 200);
         let list_json: serde_json::Value = serde_json::from_str(&list_res).unwrap();
         assert_eq!(list_json["sessions"].as_array().unwrap().len(), 1);

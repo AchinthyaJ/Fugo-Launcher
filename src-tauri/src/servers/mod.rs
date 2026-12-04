@@ -136,6 +136,10 @@ pub struct ManagedServer {
     pub resource_mode: ResourceMode,
     #[serde(default)]
     pub automation: AutomationConfig,
+    #[serde(default)]
+    pub shared_players: Vec<String>,
+    #[serde(default)]
+    pub share_all_fugo: bool,
     pub server_dir: String,
     pub created_at: String,
 }
@@ -516,6 +520,8 @@ pub fn create_server(req: CreateServerRequest) -> Result<ManagedServer, String> 
         custom_binary_path: req.custom_binary_path.filter(|s| !s.trim().is_empty()),
         resource_mode: req.resource_mode.unwrap_or_default(),
         automation: AutomationConfig::default(),
+        shared_players: Vec::new(),
+        share_all_fugo: false,
         server_dir: server_dir.to_string_lossy().to_string(),
         created_at: chrono::Local::now().format("%Y-%m-%d").to_string(),
     };
@@ -632,6 +638,8 @@ pub fn import_server_directory(source_path: &str, name_override: Option<&str>) -
         custom_binary_path: custom_bin.map(|rel| dest.join(rel).to_string_lossy().to_string()),
         resource_mode: ResourceMode::default(),
         automation: AutomationConfig::default(),
+        shared_players: Vec::new(),
+        share_all_fugo: false,
         server_dir: dest.to_string_lossy().to_string(),
         created_at: chrono::Local::now().format("%Y-%m-%d").to_string(),
     };
@@ -719,6 +727,8 @@ mod tests {
             custom_binary_path: None,
             resource_mode: ResourceMode::ClientPriority,
             automation: AutomationConfig::default(),
+            shared_players: Vec::new(),
+            share_all_fugo: false,
             server_dir: "/tmp/s1".into(),
             created_at: "2026-01-01".into(),
         }];

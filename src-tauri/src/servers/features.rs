@@ -1178,6 +1178,8 @@ mod tests {
             custom_binary_path: None,
             resource_mode: super::super::ResourceMode::ClientPriority,
             automation: super::super::AutomationConfig::default(),
+            shared_players: Vec::new(),
+            share_all_fugo: false,
             server_dir: dir.to_string_lossy().to_string(),
             created_at: "2026-01-01".into(),
         };

@@ -29,11 +29,20 @@ struct RunningServerHandle {
     stdin_tx: mpsc::UnboundedSender<String>,
     shutdown_tx: watch::Sender<bool>,
     force_kill_tx: watch::Sender<bool>,
+    coord_sync_tx: watch::Sender<u64>,
     host_token: Option<String>,
     invite_code_raw: Option<String>,
     p2p_peer_tx: Option<mpsc::UnboundedSender<SocketAddr>>,
     tunneler_kill_tx: Option<watch::Sender<bool>>,
     monitor: MonitorState,
+}
+
+fn trigger_coord_sync(server_id: &str) {
+    let map = running_map();
+    if let Some(h) = map.lock().unwrap().get(server_id) {
+        let next = h.coord_sync_tx.borrow().wrapping_add(1);
+        let _ = h.coord_sync_tx.send(next);
+    }
 }
 
 static RUNNING_SERVERS: OnceLock<Arc<Mutex<HashMap<String, RunningServerHandle>>>> =
@@ -400,6 +409,7 @@ fn start_server_with_crash_count(app: AppHandle, server_id: String, crash_restar
     let (stdin_tx, stdin_rx) = mpsc::unbounded_channel::<String>();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (force_kill_tx, force_kill_rx) = watch::channel(false);
+    let (coord_sync_tx, _coord_sync_rx) = watch::channel(0u64);
 
     {
         let map = running_map();
@@ -421,6 +431,7 @@ fn start_server_with_crash_count(app: AppHandle, server_id: String, crash_restar
                 stdin_tx,
                 shutdown_tx,
                 force_kill_tx,
+                coord_sync_tx,
                 host_token: None,
                 invite_code_raw: None,
                 p2p_peer_tx: None,
@@ -789,7 +800,7 @@ async fn run_server_lifecycle(
         }
     });
 
-    // 4. Connectivity probe + Invite code registration
+    // 4. Connectivity probe + sparse event-driven share registration (barely touches coordination/Cloudflare)
     let app_net = app.clone();
     let server_net = server.clone();
     let shutdown_net = shutdown_rx.clone();
@@ -808,39 +819,55 @@ async fn run_server_lifecycle(
             });
         }
 
-        let reg = register_hosted_session(
-            &net_cfg.coordination_url,
-            &server_net.name,
-            match server_net.backend {
-                ServerBackend::Java => "java",
-                ServerBackend::Pumpkin => "pumpkin",
-            },
-            &format!("{:?}", server_net.engine).to_lowercase(),
-            &server_net.game_version,
-            server_net.online_mode,
-            server_net.requires_approval,
-            server_net.max_players,
-            &report.candidates,
-        )
-        .await;
+        let initial_wants_share = !server_net.shared_players.is_empty() || server_net.share_all_fugo;
+        let reg = if initial_wants_share {
+            Some(
+                register_hosted_session(
+                    &net_cfg.coordination_url,
+                    &server_net.name,
+                    match server_net.backend {
+                        ServerBackend::Java => "java",
+                        ServerBackend::Pumpkin => "pumpkin",
+                    },
+                    &format!("{:?}", server_net.engine).to_lowercase(),
+                    &server_net.game_version,
+                    server_net.online_mode,
+                    server_net.requires_approval,
+                    server_net.max_players,
+                    &server_net.shared_players,
+                    server_net.share_all_fugo,
+                    &report.candidates,
+                )
+                .await,
+            )
+        } else {
+            None
+        };
 
-        reconcile_connectivity_report(&mut report, reg.is_ok());
+        reconcile_connectivity_report(&mut report, reg.as_ref().is_some_and(|r| r.is_ok()));
 
+        let mut active_session: Option<(String, String)> = None;
+        let mut sync_rx_opt = None;
         {
             let map = running_map();
             if let Some(h) = map.lock().unwrap().get_mut(&server_net.id) {
                 h.status.connectivity = Some(report.clone());
                 h.p2p_peer_tx = p2p_peer_tx;
+                sync_rx_opt = Some(h.coord_sync_tx.subscribe());
                 match &reg {
-                    Ok(created) => {
+                    Some(Ok(created)) => {
                         h.status.invite_code = Some(created.formatted_code.clone());
                         h.status.invite_expires_at = Some(created.expires_at.clone());
                         h.status.coord_error = None;
                         h.host_token = Some(created.host_token.clone());
                         h.invite_code_raw = Some(created.code.clone());
+                        active_session = Some((created.code.clone(), created.host_token.clone()));
                     }
-                    Err(err) => {
+                    Some(Err(err)) => {
                         h.status.coord_error = Some(err.clone());
+                    }
+                    None => {
+                        h.status.coord_error = None;
                     }
                 }
             }
@@ -862,67 +889,96 @@ async fn run_server_lifecycle(
             });
         }
 
-        if let Ok(created) = reg {
+        // Event-driven sync + sparse 10-minute keepalive (TTL is 30m) instead of 4s polling.
+        if let Some(mut sync_rx) = sync_rx_opt {
             let mut hb_rx = shutdown_net.clone();
-            let mut known_punched: Vec<String> = Vec::new();
             loop {
                 tokio::select! {
                     _ = hb_rx.changed() => {
                         if *hb_rx.borrow() { break; }
                     }
-                    _ = sleep(Duration::from_secs(4)) => {
-                        let current_cands = {
-                            let map = running_map();
-                            map.lock()
-                                .unwrap()
-                                .get(&server_net.id)
-                                .and_then(|h| h.status.connectivity.as_ref().map(|c| c.candidates.clone()))
-                        };
-                        let coord_url = load_server_settings().coordination_url;
-                        if let Ok(hb) = heartbeat_hosted_session(
-                            &coord_url,
-                            &created.code,
-                            &created.host_token,
-                            current_cands.as_deref(),
-                        ).await {
-                            let map = running_map();
-                            if let Some(h) = map.lock().unwrap().get_mut(&server_net.id) {
-                                h.status.invite_expires_at = Some(hb.expires_at);
-                                for jr in &hb.join_requests {
-                                    if jr.status == "approved"
-                                        && !known_punched.contains(&jr.request_id)
-                                        && let Some(cand) = &jr.p2p_udp_candidate
-                                        && let Ok(addr) = cand.parse::<SocketAddr>()
-                                        && let Some(ptx) = &h.p2p_peer_tx
-                                    {
-                                        let _ = ptx.send(addr);
-                                        known_punched.push(jr.request_id.clone());
-                                    }
-                                }
-                                h.status.pending_requests = hb
-                                    .join_requests
-                                    .into_iter()
-                                    .filter(|r| r.status == "pending")
-                                    .collect();
-                            }
-                            emit_server_status(&app_net, &server_net.id);
-
-        let pref_tun = net_cfg.preferred_tunneler.trim().to_ascii_lowercase();
-        let should_auto_tunnel = !matches!(pref_tun.as_str(), "" | "off" | "manual" | "none")
-            && (pref_tun != "auto" || !report.reachable_externally);
-        if should_auto_tunnel {
-            let app_t = app_net.clone();
-            let sid_t = server_net.id.clone();
-            let tool_t = net_cfg.preferred_tunneler.clone();
-            let custom_t = net_cfg.custom_tunneler_cmd.clone();
-            tokio::spawn(async move {
-                if let Err(e) = start_tunneler_for_server(app_t.clone(), sid_t.clone(), tool_t, custom_t).await {
-                    emit_server_log(&app_t, &sid_t, format!("[tunneler] Auto-start skipped: {e}"), "warn");
+                    _ = sync_rx.changed() => {}
+                    _ = sleep(Duration::from_secs(600)) => {}
                 }
-            });
-        }
+                if *hb_rx.borrow() {
+                    break;
+                }
+
+                let latest_srv = load_servers().into_iter().find(|s| s.id == server_net.id);
+                let (shared_players, share_all) = latest_srv
+                    .as_ref()
+                    .map(|s| (s.shared_players.clone(), s.share_all_fugo))
+                    .unwrap_or_default();
+                let wants_share = !shared_players.is_empty() || share_all;
+                let current_cands = {
+                    let map = running_map();
+                    map.lock()
+                        .unwrap()
+                        .get(&server_net.id)
+                        .and_then(|h| h.status.connectivity.as_ref().map(|c| c.candidates.clone()))
+                        .unwrap_or_default()
+                };
+                let coord_url = load_server_settings().coordination_url;
+
+                if !wants_share {
+                    if let Some((code, token)) = active_session.take() {
+                        close_hosted_session(&coord_url, &code, &token).await;
+                        let map = running_map();
+                        if let Some(h) = map.lock().unwrap().get_mut(&server_net.id) {
+                            h.host_token = None;
+                            h.invite_code_raw = None;
+                            h.status.invite_code = None;
                         }
+                        emit_server_status(&app_net, &server_net.id);
                     }
+                    continue;
+                }
+
+                if let Some((code, token)) = &active_session {
+                    if let Ok(hb) = heartbeat_hosted_session(
+                        &coord_url,
+                        code,
+                        token,
+                        Some(&current_cands),
+                        Some(&shared_players),
+                        Some(share_all),
+                    )
+                    .await
+                    {
+                        let map = running_map();
+                        if let Some(h) = map.lock().unwrap().get_mut(&server_net.id) {
+                            h.status.invite_expires_at = Some(hb.expires_at);
+                        }
+                        emit_server_status(&app_net, &server_net.id);
+                    }
+                } else if let Ok(created) = register_hosted_session(
+                    &coord_url,
+                    &server_net.name,
+                    match server_net.backend {
+                        ServerBackend::Java => "java",
+                        ServerBackend::Pumpkin => "pumpkin",
+                    },
+                    &format!("{:?}", server_net.engine).to_lowercase(),
+                    &server_net.game_version,
+                    server_net.online_mode,
+                    server_net.requires_approval,
+                    server_net.max_players,
+                    &shared_players,
+                    share_all,
+                    &current_cands,
+                )
+                .await
+                {
+                    let map = running_map();
+                    if let Some(h) = map.lock().unwrap().get_mut(&server_net.id) {
+                        h.status.invite_code = Some(created.formatted_code.clone());
+                        h.status.invite_expires_at = Some(created.expires_at.clone());
+                        h.status.coord_error = None;
+                        h.host_token = Some(created.host_token.clone());
+                        h.invite_code_raw = Some(created.code.clone());
+                        active_session = Some((created.code, created.host_token));
+                    }
+                    emit_server_status(&app_net, &server_net.id);
                 }
             }
         }
@@ -1251,6 +1307,7 @@ pub async fn start_tunneler_for_server(
                                     }
                                 }
                                 emit_server_status(&app_c, &sid_c);
+                                trigger_coord_sync(&sid_c);
                             }
                             TunnelerOutputEvent::Hint(hint) => {
                                 let map = running_map();
@@ -1261,6 +1318,7 @@ pub async fn start_tunneler_for_server(
                                     t.status = hint;
                                 }
                                 emit_server_status(&app_c, &sid_c);
+                                trigger_coord_sync(&sid_c);
                             }
                         }
                     }
@@ -1390,7 +1448,34 @@ pub async fn stop_tunneler_for_server(app: AppHandle, server_id: String) -> Resu
         let _ = tx.send(true);
     }
     emit_server_status(&app, &server_id);
+    trigger_coord_sync(&server_id);
     Ok(())
+}
+
+pub fn update_server_sharing(
+    app: &AppHandle,
+    server_id: &str,
+    shared_players: Vec<String>,
+    share_all_fugo: bool,
+) -> Result<ManagedServer, String> {
+    let mut cleaned = Vec::new();
+    for p in shared_players {
+        let name = p.trim();
+        if !name.is_empty() && !cleaned.iter().any(|x: &String| x.eq_ignore_ascii_case(name)) {
+            cleaned.push(name.to_string());
+        }
+    }
+    let mut servers = load_servers();
+    let Some(entry) = servers.iter_mut().find(|s| s.id == server_id) else {
+        return Err("Server not found.".into());
+    };
+    entry.shared_players = cleaned;
+    entry.share_all_fugo = share_all_fugo;
+    let updated = entry.clone();
+    save_servers(&servers)?;
+    trigger_coord_sync(server_id);
+    emit_server_status(app, server_id);
+    Ok(updated)
 }
 
 pub async fn recheck_connectivity_for_server(app: AppHandle, server_id: String) -> Result<(), String> {
@@ -1451,7 +1536,19 @@ pub async fn recheck_connectivity_for_server(app: AppHandle, server_id: String) 
     };
 
     if let Some((code, token)) = coord_pair {
-        let _ = heartbeat_hosted_session(&net_cfg.coordination_url, &code, &token, Some(&cands_for_coord)).await;
+        let latest_srv = load_servers().into_iter().find(|s| s.id == server_id);
+        let (sp, sa) = latest_srv
+            .map(|s| (s.shared_players, s.share_all_fugo))
+            .unwrap_or_default();
+        let _ = heartbeat_hosted_session(
+            &net_cfg.coordination_url,
+            &code,
+            &token,
+            Some(&cands_for_coord),
+            Some(&sp),
+            Some(sa),
+        )
+        .await;
     }
     emit_server_status(&app, &server_id);
     Ok(())

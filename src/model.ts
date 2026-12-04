@@ -88,6 +88,8 @@ export interface ManagedServer {
   custom_binary_path?: string | null;
   resource_mode?: ResourceMode;
   automation?: AutomationConfig;
+  shared_players?: string[];
+  share_all_fugo?: boolean;
   server_dir: string;
   created_at: string;
 }

@@ -238,9 +238,19 @@ async fn join_server_by_input(
 }
 
 #[tauri::command]
-async fn list_shared_ips() -> Vec<servers::SharedServerIp> {
+async fn list_shared_ips(player_username: Option<String>) -> Vec<servers::SharedServerIp> {
     let settings = servers::load_server_settings();
-    servers::coord::list_shared_ips(&settings.coordination_url).await
+    servers::coord::list_shared_ips(&settings.coordination_url, player_username.as_deref()).await
+}
+
+#[tauri::command]
+fn update_server_sharing(
+    app: AppHandle,
+    server_id: String,
+    shared_players: Vec<String>,
+    share_all_fugo: bool,
+) -> Result<servers::ManagedServer, String> {
+    servers::backends::update_server_sharing(&app, &server_id, shared_players, share_all_fugo)
 }
 
 #[tauri::command]
@@ -683,6 +693,7 @@ pub fn run() {
             join_server_by_code,
             join_server_by_input,
             list_shared_ips,
+            update_server_sharing,
             get_all_backend_capabilities,
             duplicate_server,
             import_server_directory,
