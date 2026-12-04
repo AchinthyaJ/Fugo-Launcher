@@ -55,6 +55,14 @@ pub fn kill_instance(instance_id: &str) -> Result<(), String> {
 }
 
 pub fn launch_instance(app: AppHandle, instance_id: &str) -> Result<String, String> {
+    launch_instance_with_server(app, instance_id, None)
+}
+
+pub fn launch_instance_with_server(
+    app: AppHandle,
+    instance_id: &str,
+    server_addr: Option<String>,
+) -> Result<String, String> {
     if is_instance_running(instance_id) {
         return Err("This instance is already running.".to_string());
     }
@@ -72,7 +80,7 @@ pub fn launch_instance(app: AppHandle, instance_id: &str) -> Result<String, Stri
 
     match instance.edition {
         EditionType::Rust => launch_rust_edition(app, instance, account, settings),
-        EditionType::Java => launch_java_edition(app, instance, account, settings),
+        EditionType::Java => launch_java_edition(app, instance, account, settings, server_addr),
     }
 }
 
@@ -101,9 +109,10 @@ fn launch_java_edition(
     instance: crate::models::Instance,
     account: crate::models::Account,
     settings: crate::models::LauncherSettings,
+    server_addr: Option<String>,
 ) -> Result<String, String> {
     let version = instance.game_version.clone();
-    crate::mc::launch::start(app, instance, account, settings);
+    crate::mc::launch::start_with_server(app, instance, account, settings, server_addr);
     Ok(format!("Starting Minecraft Java Edition {version}"))
 }
 

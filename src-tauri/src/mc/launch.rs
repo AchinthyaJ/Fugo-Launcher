@@ -23,6 +23,17 @@ pub fn offline_uuid(username: &str) -> String {
 
 /// Starts the instance on its own thread and returns at once.
 pub fn start(app: AppHandle, instance: Instance, account: Account, settings: LauncherSettings) {
+    start_with_server(app, instance, account, settings, None);
+}
+
+/// Starts the instance and optionally passes a server address (`host:port`) for direct multiplayer join.
+pub fn start_with_server(
+    app: AppHandle,
+    instance: Instance,
+    account: Account,
+    settings: LauncherSettings,
+    server_addr: Option<String>,
+) {
     thread::spawn(move || {
         let id = instance.id.clone();
         let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
@@ -33,7 +44,7 @@ pub fn start(app: AppHandle, instance: Instance, account: Account, settings: Lau
                 return;
             }
         };
-        if let Err(message) = runtime.block_on(run(&app, &instance, &account, &settings)) {
+        if let Err(message) = runtime.block_on(run(&app, &instance, &account, &settings, server_addr.as_deref())) {
             emit_log(&app, &id, format!("Launch failed: {message}"), "error");
             let _ = app.emit("instance-stopped", &id);
         }
@@ -45,6 +56,7 @@ async fn run(
     instance: &Instance,
     account: &Account,
     settings: &LauncherSettings,
+    server_addr: Option<&str>,
 ) -> Result<(), String> {
     let id = instance.id.clone();
     let game_dir = expand_home(&instance.game_dir);
@@ -132,7 +144,13 @@ async fn run(
             emit_log(app, &id, format!("Could not upload cape: {e}"), "warn");
         }
         match super::appearance::authlib_injector(&client).await {
-            Ok(jar) => extra_jvm.push(format!("-javaagent:{}={}", jar.display(), super::appearance::SKIN_SERVER)),
+            Ok(jar) => {
+                if let Some(prefetched) = super::appearance::prefetched_metadata(&client).await {
+                    extra_jvm.push(format!("-Dauthlibinjector.yggdrasil.prefetched={prefetched}"));
+                }
+                extra_jvm.push("-Dauthlibinjector.noLogFile=true".to_string());
+                extra_jvm.push(format!("-javaagent:{}={}", jar.display(), super::appearance::SKIN_SERVER));
+            }
             Err(e) => emit_log(app, &id, format!("Skins off: {e}"), "warn"),
         }
     }
@@ -154,6 +172,13 @@ async fn run(
         extra_jvm,
         resolution: (settings.window_width, settings.window_height),
     });
+    if let Some(addr) = server_addr {
+        if installed.version_json.pointer("/arguments/game").is_some() {
+            cmd.arg("--quickPlayMultiplayer").arg(addr);
+        } else if let Some((host, port)) = addr.rsplit_once(':') {
+            cmd.arg("--server").arg(host).arg("--port").arg(port);
+        }
+    }
     cmd.stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 

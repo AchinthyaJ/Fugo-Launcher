@@ -1,75 +1,152 @@
 @import "tailwindcss";
 
-/* Design tokens. Spacing 4/8/16/24/32/40; radii: pill for dock and pills, 20px for
-   the play button, 16px for cards and tiles, 14px for controls. */
+/* Design tokens. Spacing 4/8/16/24/32/40.
+   Concentric corner hierarchy:
+   - Sheet / major overlay: 24px (with 20-24px padding -> 12px inner controls)
+   - Section card / panel: 20px (with 16-20px padding -> 12px inner items)
+   - Nested subcard / tile: 16px (with 8px padding -> 10-12px inner buttons)
+   - Controls / inputs / dropdowns: 12px
+   - Capsules / dock / toggles / pills: 9999px */
 :root {
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --glass-tint: rgba(18, 22, 34, 0.42);
-  --glass-tint-strong: rgba(24, 30, 46, 0.6);
-  --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.025));
-  --glass-edge: rgba(255, 255, 255, 0.1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --r-sheet: 24px;
+  --r-card: 20px;
+  --r-subcard: 16px;
+  --r-control: 12px;
+  --r-pill: 9999px;
+  --glass-tint: rgba(10, 14, 24, 0.72);
+  --glass-tint-strong: rgba(16, 22, 36, 0.84);
+  --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.015));
+  --glass-edge: rgba(255, 255, 255, 0.14);
   --glass-edge-hi: rgba(255, 255, 255, 0.22);
-  --glass-shadow: 0 16px 40px -14px rgba(0, 0, 0, 0.6);
+  --glass-shadow: 0 18px 42px -14px rgba(0, 0, 0, 0.65);
+  --surface-panel: rgba(10, 14, 24, 0.76);
+  --surface-control: rgba(8, 12, 20, 0.82);
   --accent: #e86a17;
   --accent-hi: #ff8a3d;
 }
 
 @layer utilities {
-  /* Base Liquid Glass surface: blurred tint, a top sheen, a hairline edge and a specular inner rim. */
+  /* Floating Liquid Glass chrome: crisp smoked translucent tint, top specular rim (non-blurry). */
   .glass {
     background: var(--surface-sheen, var(--glass-sheen)), var(--surface-fill, var(--glass-tint));
-    backdrop-filter: blur(14px) saturate(160%);
-    -webkit-backdrop-filter: blur(14px) saturate(160%);
     border: 1px solid var(--glass-edge);
-    box-shadow: inset 0 1px 0 var(--glass-edge-hi), var(--glass-shadow);
+    box-shadow: inset 0 1px 0 var(--glass-edge-hi), inset 0 0 20px rgba(255, 255, 255, 0.02), var(--glass-shadow);
     transition:
-      background-color 0.35s var(--ease-out),
-      border-color 0.35s var(--ease-out),
-      transform 0.35s var(--ease-out),
-      box-shadow 0.35s var(--ease-out);
+      background-color 0.25s var(--ease-out),
+      border-color 0.25s var(--ease-out),
+      transform 0.25s var(--ease-out),
+      box-shadow 0.25s var(--ease-out);
   }
 
   .glass-hover:hover {
     background: var(--glass-sheen), var(--glass-tint-strong);
-    border-color: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.24);
     transform: translateY(-2px);
+  }
+
+  /* Popovers & menus: high-contrast smoked surface so options stay sharp over any background. */
+  .glass-popover {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.015)), rgba(10, 14, 24, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: var(--r-subcard);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 22px 50px -12px rgba(0, 0, 0, 0.78);
+  }
+
+  /* Panel surface: crisp translucent dark surface with strong text contrast, no blur. */
+  .fugo-panel {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015)), var(--surface-panel);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: var(--r-card);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 20px rgba(255, 255, 255, 0.015), 0 14px 36px -14px rgba(0, 0, 0, 0.65);
+    transition:
+      border-color 0.2s var(--ease-out),
+      background-color 0.2s var(--ease-out),
+      box-shadow 0.2s var(--ease-out),
+      transform 0.2s var(--ease-out);
+  }
+
+  /* Unified translucent input/select surface */
+  .fugo-input {
+    background: var(--surface-control);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: var(--r-control);
+    color: #fff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 1px 3px rgba(0, 0, 0, 0.28);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+  }
+  .fugo-input:hover {
+    background: rgba(14, 19, 32, 0.78);
+    border-color: rgba(255, 255, 255, 0.24);
+  }
+  .fugo-input:focus {
+    outline: none;
+    background: rgba(14, 19, 32, 0.85);
+    border-color: rgba(255, 148, 72, 0.85);
+    box-shadow: 0 0 0 3px rgba(232, 106, 23, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+
+  .fugo-btn-primary {
+    background: linear-gradient(180deg, #f07625, #e86a17);
+    border: 1px solid rgba(255, 190, 140, 0.38);
+    border-radius: var(--r-control);
+    color: #fff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 8px 20px -6px rgba(232, 106, 23, 0.55);
+    transition:
+      transform 0.18s var(--ease-out),
+      filter 0.2s ease,
+      box-shadow 0.2s ease,
+      opacity 0.2s ease;
+  }
+  .fugo-btn-primary:hover:not(:disabled) {
+    filter: brightness(1.07);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 10px 26px -6px rgba(232, 106, 23, 0.7);
+  }
+  .fugo-btn-primary:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .fugo-btn-primary:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
 
   /* Floating dock: the only persistent chrome at the top of the window. */
   .glass-dock {
-    background: var(--surface-sheen, var(--glass-sheen)), var(--surface-fill, rgba(10, 13, 22, 0.5));
-    backdrop-filter: blur(14px) saturate(160%);
-    -webkit-backdrop-filter: blur(14px) saturate(160%);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 999px;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 12px 32px -12px rgba(0, 0, 0, 0.65);
+    background: var(--surface-sheen, var(--glass-sheen)), var(--surface-fill, rgba(10, 14, 24, 0.78));
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: var(--r-pill);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 14px 34px -12px rgba(0, 0, 0, 0.68);
   }
 
   .dock-item {
-    color: rgba(255, 255, 255, 0.6);
+    color: rgba(255, 255, 255, 0.64);
     transition:
-      color 0.25s ease,
-      background-color 0.25s ease,
-      margin 0.25s cubic-bezier(0.16, 1, 0.3, 1),
+      color 0.22s ease,
+      background-color 0.22s ease,
+      margin 0.25s var(--ease-spring),
       padding 0.25s ease,
-      transform 0.2s var(--ease-out);
+      transform 0.2s var(--ease-out),
+      box-shadow 0.25s ease;
   }
   .dock-item:hover {
     color: #fff;
     background: rgba(255, 255, 255, 0.08);
   }
   .dock-item:active {
-    transform: scale(0.97);
+    transform: scale(0.96);
   }
   .dock-item.is-active {
     color: #fff;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.08));
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 2px 8px rgba(0, 0, 0, 0.25);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.09));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 2px 10px rgba(0, 0, 0, 0.28);
   }
   .dock-item:focus-visible,
   .win-btn:focus-visible,
   .tile:focus-visible,
-  .play-btn:focus-visible {
+  .play-btn:focus-visible,
+  .fugo-btn-primary:focus-visible,
+  .fugo-secondary-btn:focus-visible {
     outline: 2px solid var(--accent-hi);
     outline-offset: 2px;
   }
@@ -81,24 +158,27 @@
     width: 28px;
     height: 28px;
     border-radius: 999px;
-    color: rgba(255, 255, 255, 0.6);
+    color: rgba(255, 255, 255, 0.62);
     transition:
       color 0.2s ease,
-      background-color 0.2s ease;
+      background-color 0.2s ease,
+      transform 0.15s ease;
   }
   .win-btn:hover {
     color: #fff;
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .win-btn:active {
+    transform: scale(0.92);
   }
   .win-btn.is-danger:hover {
     color: #fb7185;
+    background: rgba(251, 113, 133, 0.14);
   }
 
-  /* Primary action: a tinted accent glass button, the focal point of Home. */
+  /* Primary action: a tinted accent button, the focal point of Home. */
   .play-btn {
-    background: linear-gradient(180deg, rgba(255, 150, 80, 0.55), rgba(232, 106, 23, 0.55));
-    backdrop-filter: blur(20px) saturate(160%);
-    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    background: linear-gradient(180deg, rgba(255, 150, 80, 0.72), rgba(232, 106, 23, 0.72));
     border: 1px solid rgba(255, 190, 140, 0.45);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 14px 36px -10px rgba(232, 106, 23, 0.65);
     transition:
@@ -122,57 +202,56 @@
   /* ─── Fugo Launcher Instances Tab Components ─────────────────────────── */
   .fugo-inst-card {
     width: 290px;
-    height: 160px;
-    border-radius: 12px;
+    height: 164px;
+    border-radius: var(--r-subcard);
     position: relative;
     overflow: hidden;
     cursor: pointer;
     border: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
-                box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 10px 28px rgba(0, 0, 0, 0.5);
+    transition: transform 0.25s var(--ease-out),
+                box-shadow 0.25s var(--ease-out),
                 border-color 0.2s ease,
                 background-color 0.2s ease;
   }
   .fugo-inst-card:hover {
-    transform: scale(1.02);
-    border-color: rgba(255, 255, 255, 0.3);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+    transform: translateY(-2px) scale(1.015);
+    border-color: rgba(255, 255, 255, 0.28);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 16px 36px rgba(0, 0, 0, 0.65);
   }
   .fugo-inst-card.is-selected {
-    border: 2px solid #e86a17;
-    box-shadow: 0 0 20px rgba(232, 106, 23, 0.45), 0 8px 24px rgba(0, 0, 0, 0.6);
+    border: 1.5px solid #e86a17;
+    box-shadow: 0 0 0 2px rgba(232, 106, 23, 0.28), 0 12px 30px rgba(232, 106, 23, 0.3);
   }
 
   .fugo-add-card {
     width: 290px;
-    height: 160px;
-    border-radius: 12px;
-    border: 1.5px dashed rgba(232, 106, 23, 0.4);
-    background: rgba(232, 106, 23, 0.06);
-    backdrop-filter: blur(12px);
+    height: 164px;
+    border-radius: var(--r-subcard);
+    border: 1.5px dashed rgba(232, 106, 23, 0.42);
+    background: linear-gradient(180deg, rgba(232, 106, 23, 0.12), rgba(232, 106, 23, 0.05));
     cursor: pointer;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 8px;
-    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: all 0.25s var(--ease-out);
   }
   .fugo-add-card:hover {
-    transform: scale(1.02);
-    border-color: #e86a17;
-    background: rgba(232, 106, 23, 0.14);
-    box-shadow: 0 8px 24px rgba(232, 106, 23, 0.25);
+    transform: translateY(-2px) scale(1.015);
+    border-color: #ff8a3d;
+    background: linear-gradient(180deg, rgba(232, 106, 23, 0.16), rgba(232, 106, 23, 0.06));
+    box-shadow: 0 12px 28px rgba(232, 106, 23, 0.22);
   }
 
   .fugo-secondary-btn {
-    height: 32px;
+    height: 34px;
     padding: 0 14px;
-    border-radius: 10px;
-    background: rgba(20, 25, 38, 0.65);
-    backdrop-filter: blur(12px);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: var(--r-control);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.02)), rgba(12, 16, 28, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 6px 18px -6px rgba(0, 0, 0, 0.5);
     color: #ffffff;
     font-size: 12px;
     font-weight: 600;
@@ -180,30 +259,35 @@
     align-items: center;
     gap: 6px;
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: all 0.2s var(--ease-out);
   }
-  .fugo-secondary-btn:hover {
-    background: rgba(30, 38, 58, 0.9);
-    border-color: rgba(255, 255, 255, 0.24);
+  .fugo-secondary-btn:hover:not(:disabled) {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.04)), rgba(20, 27, 45, 0.78);
+    border-color: rgba(255, 255, 255, 0.26);
     transform: translateY(-1px);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 8px 20px rgba(0, 0, 0, 0.55);
   }
-  .fugo-secondary-btn:active {
+  .fugo-secondary-btn:active:not(:disabled) {
     transform: scale(0.97);
+  }
+  .fugo-secondary-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
 
   .fugo-modal-backdrop {
-    background: rgba(4, 6, 10, 0.75);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: rgba(4, 6, 12, 0.72);
   }
 
   .fugo-modal-content {
-    background: rgba(14, 18, 28, 0.94);
-    backdrop-filter: blur(28px);
-    -webkit-backdrop-filter: blur(28px);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.015)), rgba(10, 14, 24, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: var(--r-sheet);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 28px 64px rgba(0, 0, 0, 0.78);
+  }
+
+  .fugo-tab-enter {
+    animation: fugo-tab-enter 0.14s var(--ease-out) both;
   }
 
   .play-btn.is-running {
@@ -212,12 +296,10 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 10px 30px -12px rgba(0, 0, 0, 0.6);
   }
 
-  /* Instance tiles: lighter glass than the cards, with a warm rim when selected. */
+  /* Instance tiles: lighter translucent card than the panels, with a warm rim when selected. */
   .tile {
     color: rgba(255, 255, 255, 0.7);
-    background: var(--glass-sheen), rgba(14, 18, 28, 0.36);
-    backdrop-filter: blur(24px) saturate(160%);
-    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    background: var(--glass-sheen), rgba(14, 18, 28, 0.64);
     border: 1px solid rgba(255, 255, 255, 0.08);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 10px 26px -12px rgba(0, 0, 0, 0.6);
     transition:
@@ -332,8 +414,6 @@ body,
   position: absolute;
   inset: 0;
   pointer-events: none;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   clip-path: polygon(13.33% 0, 86.67% 0, 99.83% 50%, 86.67% 100%, 13.33% 100%, 0.17% 50%);
 }
 .hex-btn-orange:hover:not(:disabled) .hex-shape {
@@ -360,6 +440,7 @@ body,
 /* Instance names: the hovered one grows to 1.25x; the row reflows so the others slide over. */
 .instance-name {
   font-size: 12px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 1px 2px rgba(0, 0, 0, 0.95);
   transition: font-size 0.35s var(--ease-out), color 0.3s ease;
 }
 .instance-name:hover,
@@ -377,9 +458,19 @@ body,
 }
 .perf-mode .glass,
 .perf-mode .glass-dock,
+.perf-mode .glass-popover,
+.perf-mode .fugo-panel,
+.perf-mode .fugo-modal-backdrop,
+.perf-mode .fugo-modal-content,
+.perf-mode .fugo-secondary-btn,
 .perf-mode [class*="backdrop-blur"] {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+@keyframes fugo-tab-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* First-run welcome (components/Welcome.tsx) */
@@ -419,6 +510,6 @@ body,
   animation-fill-mode: both;
 }
 @media (prefers-reduced-motion: reduce) {
-  .fugo-rise, .fugo-float, .fugo-halo, .fugo-drift, .fugo-confetti { animation: none !important; }
+  .fugo-rise, .fugo-float, .fugo-halo, .fugo-drift, .fugo-confetti, .fugo-tab-enter { animation: none !important; }
   .fugo-confetti { display: none; }
 }

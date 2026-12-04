@@ -43,6 +43,8 @@ pub async fn list_versions(client: &reqwest::Client, loader: &str, mc_version: &
         let prefix = match parts.as_slice() {
             ["1", minor] => format!("{minor}.0."),
             ["1", minor, patch, ..] => format!("{minor}.{patch}."),
+            [major, minor] => format!("{major}.{minor}.0."),
+            [major, minor, patch, ..] => format!("{major}.{minor}.{patch}."),
             _ => return Err(format!("NeoForge has no builds for Minecraft {mc_version}")),
         };
         all.into_iter().filter(|v| v.starts_with(&prefix)).collect()

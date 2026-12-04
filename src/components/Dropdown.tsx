@@ -45,15 +45,15 @@ export default function Dropdown<T extends string>({ value, options, onChange, a
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="h-9 w-full flex items-center justify-between gap-2 px-3 rounded-xl bg-[#141824] border border-[#23293D] text-[13px] text-white hover:border-[#E86A17]/60 focus:outline-none focus:border-[#E86A17] cursor-pointer"
+        className="fugo-input h-9 w-full flex items-center justify-between gap-2 px-3 text-[13px] text-white cursor-pointer"
       >
         <span className="truncate">{current?.label}</span>
-        <ChevronDown className={`w-3.5 h-3.5 shrink-0 text-[#8E96A8] transition-transform ${open ? "rotate-180" : ""}`} />
+        <ChevronDown className={`w-3.5 h-3.5 shrink-0 text-[#8E96A8] transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
         <ul
           role="listbox"
-          className="absolute left-0 z-50 mt-1 min-w-full w-max max-h-72 overflow-auto rounded-xl bg-[#0E121C] border border-[#23293D] shadow-2xl py-1"
+          className="glass-popover absolute left-0 z-50 mt-1.5 min-w-full w-max max-h-72 overflow-auto p-1 space-y-0.5"
         >
           {options.map((o) => (
             <li
@@ -64,8 +64,8 @@ export default function Dropdown<T extends string>({ value, options, onChange, a
                 onChange(o.value);
                 setOpen(false);
               }}
-              className={`px-3 py-1.5 text-[13px] whitespace-nowrap cursor-pointer ${
-                o.value === value ? "text-[#E86A17] bg-[#E86A17]/10" : "text-white hover:bg-white/10"
+              className={`px-3 py-1.5 rounded-[12px] text-[13px] whitespace-nowrap cursor-pointer transition-colors ${
+                o.value === value ? "text-[#FFA048] bg-[#E86A17]/15 font-semibold" : "text-white/90 hover:bg-white/10"
               }`}
             >
               {o.label}

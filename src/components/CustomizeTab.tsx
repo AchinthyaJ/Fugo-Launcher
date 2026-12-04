@@ -39,7 +39,7 @@ interface Props {
   onPrefs: (prefs: Prefs) => void;
 }
 
-const cardBase = "rounded-[18px] p-5 glass border border-white/[0.08]";
+const cardBase = "rounded-[20px] p-5 fugo-panel";
 
 async function lookUpPlayer(name: string): Promise<PlayerTextures | null> {
   if (!isTauri()) return null;
@@ -130,7 +130,7 @@ export default function CustomizeTab({ username, skin, skinUrl, cape, skins, cap
 
   const pills = (
     <nav aria-label="Customize sections" className="flex justify-center">
-      <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[#0B0D14]/60 border border-white/10 backdrop-blur-xl">
+      <div className="glass-dock inline-flex items-center gap-1 p-1">
         {SECTIONS.map((s) => {
           const Icon = s.icon;
           const active = section === s.id;
@@ -139,8 +139,8 @@ export default function CustomizeTab({ username, skin, skinUrl, cape, skins, cap
               key={s.id}
               type="button"
               onClick={() => setSection(s.id)}
-              className={`flex items-center gap-2 px-5 h-10 rounded-full text-[13px] font-semibold transition-colors cursor-pointer ${
-                active ? "bg-white text-[#0B0D14]" : "text-[#8E96A8] hover:text-white"
+              className={`flex items-center gap-2 px-5 h-9 rounded-full text-[13px] font-semibold transition-all cursor-pointer ${
+                active ? "bg-white text-[#0B0D14] shadow-sm" : "text-white/65 hover:text-white hover:bg-white/[0.06]"
               }`}
             >
               <Icon className="w-4 h-4" />
@@ -153,24 +153,24 @@ export default function CustomizeTab({ username, skin, skinUrl, cape, skins, cap
   );
 
   const lookupBar = (
-    <form onSubmit={lookUp} className="flex items-center gap-2 p-1.5 pl-4 rounded-full bg-[#0B0D14]/60 border border-[#23293D] backdrop-blur-xl w-full max-w-xl">
+    <form onSubmit={lookUp} className="glass flex items-center gap-2 p-1.5 pl-4 rounded-full w-full max-w-xl">
       <input
         type="text"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         placeholder={`Enter Username (e.g. Dream, ${username})`}
         maxLength={16}
-        className="flex-1 min-w-0 bg-transparent text-[13px] text-white placeholder-[#8E96A8] focus:outline-none"
+        className="flex-1 min-w-0 bg-transparent text-[13px] text-white placeholder-[#8E96A8] focus:outline-none select-text"
       />
       <button
         type="submit"
         disabled={looking || !query.trim()}
-        className="flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#C8875A] hover:bg-[#D9955F] disabled:opacity-40 text-white text-[12px] font-bold transition-colors cursor-pointer"
+        className="fugo-btn-primary flex items-center gap-1.5 h-9 px-4 !rounded-full text-[12px] font-bold cursor-pointer"
       >
         <Download className="w-3.5 h-3.5" />
         {looking ? "Looking..." : "Get Skin"}
       </button>
-      <label className="flex items-center gap-1.5 h-9 px-4 rounded-full border border-white/15 hover:border-white/30 text-white text-[12px] font-bold cursor-pointer transition-colors">
+      <label className="flex items-center gap-1.5 h-9 px-4 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/[0.1] hover:border-white/30 text-white text-[12px] font-bold cursor-pointer transition-all">
         <FolderOpen className="w-3.5 h-3.5" />
         Import Skin
         <input type="file" accept="image/png" className="sr-only" onChange={(e) => importSkin(e.target.files?.[0])} />
@@ -207,7 +207,7 @@ export default function CustomizeTab({ username, skin, skinUrl, cape, skins, cap
   })();
 
   return (
-    <div className="px-10 pb-8 pt-28 w-full space-y-6 overflow-y-auto h-full">
+    <div className="fugo-tab-enter px-8 pb-10 pt-26 max-w-6xl mx-auto w-full space-y-6 overflow-y-auto h-full">
       {pills}
 
       {section === "cursors" && (
@@ -261,7 +261,7 @@ export default function CustomizeTab({ username, skin, skinUrl, cape, skins, cap
                   onClick={() => go(-1)}
                   disabled={page === 0}
                   aria-label="Previous"
-                  className="shrink-0 w-10 h-10 rounded-full bg-[#0B0D14]/60 border border-white/15 flex items-center justify-center text-white disabled:opacity-30 cursor-pointer"
+                  className="glass shrink-0 w-10 h-10 rounded-full flex items-center justify-center text-white disabled:opacity-30 cursor-pointer"
                 >
                   <ChevronLeft className="w-5 h-5" />
                 </button>
@@ -321,7 +321,7 @@ export default function CustomizeTab({ username, skin, skinUrl, cape, skins, cap
                   onClick={() => go(1)}
                   disabled={page >= pageCount - 1}
                   aria-label="Next"
-                  className="shrink-0 w-10 h-10 rounded-full bg-[#0B0D14]/60 border border-white/15 flex items-center justify-center text-white disabled:opacity-30 cursor-pointer"
+                  className="glass shrink-0 w-10 h-10 rounded-full flex items-center justify-center text-white disabled:opacity-30 cursor-pointer"
                 >
                   <ChevronRight className="w-5 h-5" />
                 </button>
@@ -371,7 +371,7 @@ export default function CustomizeTab({ username, skin, skinUrl, cape, skins, cap
                   type="button"
                   onClick={() => onSkin(s)}
                   className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
-                    skin === s ? "bg-[#E86A17] text-white" : "bg-[#0B0D14]/60 text-[#8E96A8] hover:text-white border border-[#23293D]"
+                    skin === s ? "bg-[#E86A17] text-white shadow-sm" : "glass text-white/75 hover:text-white"
                   }`}
                 >
                   {s}

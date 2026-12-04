@@ -76,12 +76,12 @@ export default function HomeHero({
       </button>
 
       {selected?.edition === "rust" && (
-        <p className="-mt-4 max-w-[420px] text-center text-[12px] leading-relaxed text-white/55">
+        <p className="-mt-4 max-w-[420px] text-center text-[12px] leading-relaxed text-white/75 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
           Horizon Rust Edition is not a project maintained by Fugo.{" "}
           <button
             type="button"
             onClick={() => openUrl("https://playhorizon.dev")}
-            className="underline underline-offset-2 text-white/80 hover:text-white transition-colors duration-200"
+            className="underline underline-offset-2 text-white hover:text-white transition-colors duration-200"
           >
             Visit playhorizon.dev
           </button>{" "}
@@ -89,7 +89,7 @@ export default function HomeHero({
         </p>
       )}
 
-      <nav aria-label="Instances" className="flex flex-wrap items-baseline justify-center gap-x-7 gap-y-2">
+      <nav aria-label="Instances" className="flex flex-wrap items-baseline justify-center gap-x-7 gap-y-2 drop-shadow-[0_2px_8px_rgba(0,0,0,0.92)]">
         {instances.map((inst) => {
           const isSelected = inst.id === selected?.id;
           return (
@@ -104,7 +104,7 @@ export default function HomeHero({
               }}
               title={`${inst.name} (Double-click to open dashboard)`}
               className={`instance-name relative pb-1 tracking-wide transition-colors duration-300 ${
-                isSelected ? "text-white" : "text-white/40 hover:text-white/80"
+                isSelected ? "text-white font-semibold" : "text-white/65 hover:text-white/95"
               }`}
             >
               {inst.name}
@@ -116,7 +116,7 @@ export default function HomeHero({
           type="button"
           onClick={onNewInstance}
           aria-label="New instance"
-          className="instance-name pb-1 text-white/40 hover:text-white/80 transition-colors duration-300"
+          className="instance-name pb-1 text-white/65 hover:text-white/95 transition-colors duration-300"
         >
           <Plus className="w-3.5 h-3.5" />
         </button>

@@ -59,10 +59,10 @@ export default function LoaderPicker({
                 onLoaderChange(l.id);
                 onLoaderVersionChange(null);
               }}
-              className={`py-2 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+              className={`py-2 px-3 rounded-[12px] text-xs font-bold border transition-all cursor-pointer ${
                 loader === l.id
-                  ? "bg-[#E86A17]/20 text-[#E86A17] border-[#E86A17]/60 shadow-sm"
-                  : "bg-[#141824] text-[#8E96A8] border-[#23293D] hover:bg-[#1A2030]"
+                  ? "bg-[#E86A17]/18 text-[#FFA048] border-[#E86A17]/60 shadow-sm"
+                  : "bg-white/[0.04] text-[#9AA3B5] border-white/[0.1] hover:bg-white/[0.08] hover:text-white"
               }`}
             >
               {l.label}

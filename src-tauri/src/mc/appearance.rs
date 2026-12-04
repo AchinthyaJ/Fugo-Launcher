@@ -3,8 +3,11 @@
 
 use base64::Engine;
 use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 /// The skin service (Yggdrasil-compatible): skins are uploaded here and the game reads them via authlib-injector.
 pub const SKIN_SERVER: &str = "https://aether.aetherservers.workers.dev/";
@@ -93,18 +96,94 @@ pub async fn horizon_env(client: &reqwest::Client, account: &crate::models::Acco
     env
 }
 
-/// Uploads a skin for a username. `model` is "classic" or "slim" (Alex-style arms).
-pub async fn upload_skin(client: &reqwest::Client, username: &str, source: &str, model: &str) -> Result<(), String> {
-    let png = load_png(client, source).await?;
-    let url = format!("{SKIN_SERVER}api/skins/{}", urlencoding::encode(username));
-    put_png(client, url, "skin", png, &[("model", model)]).await
+/// Returns cached Base64-encoded Yggdrasil metadata from `SKIN_SERVER` (refreshed at most daily)
+/// so `authlib-injector` does not need to fetch root metadata on every game launch.
+pub async fn prefetched_metadata(client: &reqwest::Client) -> Option<String> {
+    let cache = crate::settings::get_app_dir().join("skin-server-meta.json");
+    let fresh = fs::metadata(&cache)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| SystemTime::now().duration_since(t).ok())
+        .is_some_and(|age| age < Duration::from_secs(86_400));
+    if fresh && let Ok(bytes) = fs::read(&cache) {
+        return Some(base64::engine::general_purpose::STANDARD.encode(bytes));
+    }
+
+    if let Ok(resp) = client.get(SKIN_SERVER).timeout(Duration::from_secs(6)).send().await
+        && let Ok(ok) = resp.error_for_status()
+        && let Ok(bytes) = ok.bytes().await
+    {
+        if let Some(parent) = cache.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(&cache, &bytes);
+        return Some(base64::engine::general_purpose::STANDARD.encode(bytes));
+    }
+
+    fs::read(&cache)
+        .ok()
+        .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
-/// Uploads a cape for a username.
+fn upload_cache_path() -> PathBuf {
+    crate::settings::get_app_dir().join("appearance-upload-cache.json")
+}
+
+fn read_upload_cache(path: &Path) -> HashMap<String, String> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn should_skip_upload(path: &Path, key: &str, signature: &str) -> bool {
+    read_upload_cache(path).get(key).map(String::as_str) == Some(signature)
+}
+
+fn record_upload(path: &Path, key: String, signature: String) {
+    let mut map = read_upload_cache(path);
+    map.insert(key, signature);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&map) {
+        let _ = fs::write(path, json);
+    }
+}
+
+fn digest_signature(prefix: &str, bytes: &[u8]) -> String {
+    let hex = format!("{:x}", Sha256::digest(bytes));
+    format!("{prefix}:{hex}")
+}
+
+/// Uploads a skin only when the username, model, or PNG bytes changed since the last upload.
+pub async fn upload_skin(client: &reqwest::Client, username: &str, source: &str, model: &str) -> Result<(), String> {
+    let png = load_png(client, source).await?;
+    let cache = upload_cache_path();
+    let key = format!("skin:{}", username.to_ascii_lowercase());
+    let sig = digest_signature(model, &png);
+    if should_skip_upload(&cache, &key, &sig) {
+        return Ok(());
+    }
+    let url = format!("{SKIN_SERVER}api/skins/{}", urlencoding::encode(username));
+    put_png(client, url, "skin", png, &[("model", model)]).await?;
+    record_upload(&cache, key, sig);
+    Ok(())
+}
+
+/// Uploads a cape only when the username or PNG bytes changed since the last upload.
 pub async fn upload_cape(client: &reqwest::Client, username: &str, source: &str) -> Result<(), String> {
     let png = load_png(client, source).await?;
+    let cache = upload_cache_path();
+    let key = format!("cape:{}", username.to_ascii_lowercase());
+    let sig = digest_signature("cape", &png);
+    if should_skip_upload(&cache, &key, &sig) {
+        return Ok(());
+    }
     let url = format!("{SKIN_SERVER}api/capes/{}", urlencoding::encode(username));
-    put_png(client, url, "cape", png, &[]).await
+    put_png(client, url, "cape", png, &[]).await?;
+    record_upload(&cache, key, sig);
+    Ok(())
 }
 
 const PNG_PREFIX: &str = "data:image/png;base64,";
@@ -155,7 +234,7 @@ fn place(data: Option<&str>, path: &Path) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::deploy;
+    use super::{deploy, digest_signature, record_upload, should_skip_upload};
     use base64::Engine;
     use std::fs;
 
@@ -170,6 +249,21 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&fs::read_to_string(config.join("death-client.json")).unwrap()).unwrap();
         assert_eq!(json["skinEnabled"], true);
         assert_eq!(json["capeEnabled"], false);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn skips_repeat_upload_when_skin_signature_matches() {
+        let dir = std::env::temp_dir().join(format!("fugo-upload-cache-{}", uuid::Uuid::new_v4()));
+        let cache = dir.join("appearance-upload-cache.json");
+        let sig1 = digest_signature("classic", b"png-bytes-1");
+        let sig2 = digest_signature("slim", b"png-bytes-1");
+
+        assert!(!should_skip_upload(&cache, "skin:steve", &sig1));
+        record_upload(&cache, "skin:steve".into(), sig1.clone());
+        assert!(should_skip_upload(&cache, "skin:steve", &sig1));
+        assert!(!should_skip_upload(&cache, "skin:steve", &sig2));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

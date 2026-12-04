@@ -5,6 +5,7 @@ pub mod mc;
 pub mod models;
 pub mod modrinth;
 pub mod players;
+pub mod servers;
 pub mod settings;
 
 use models::*;
@@ -85,6 +86,380 @@ fn duplicate_instance(instance_id: String) -> Result<Instance, String> {
 #[tauri::command]
 fn launch_instance(app: AppHandle, instance_id: String) -> Result<String, String> {
     launcher_engine::launch_instance(app, &instance_id)
+}
+
+#[tauri::command]
+fn launch_instance_to_server(
+    app: AppHandle,
+    instance_id: String,
+    server_addr: String,
+) -> Result<String, String> {
+    launcher_engine::launch_instance_with_server(app, &instance_id, Some(server_addr))
+}
+
+#[tauri::command]
+fn get_servers() -> Vec<servers::ManagedServer> {
+    servers::load_servers()
+}
+
+#[tauri::command]
+fn create_server(req: servers::CreateServerRequest) -> Result<servers::ManagedServer, String> {
+    servers::create_server(req)
+}
+
+#[tauri::command]
+fn update_server(server: servers::ManagedServer) -> Result<servers::ManagedServer, String> {
+    servers::update_server(server)
+}
+
+#[tauri::command]
+fn delete_server(id: String) -> Result<(), String> {
+    servers::delete_server(&id)
+}
+
+#[tauri::command]
+fn open_server_folder(id: String) -> Result<(), String> {
+    let list = servers::load_servers();
+    if let Some(s) = list.iter().find(|s| s.id == id) {
+        open::that(&s.server_dir).map_err(|e| e.to_string())?;
+        Ok(())
+    } else {
+        Err("Server not found".into())
+    }
+}
+
+#[tauri::command]
+fn get_server_statuses() -> Vec<servers::ServerRuntimeStatus> {
+    servers::backends::get_server_statuses()
+}
+
+#[tauri::command]
+fn start_server(app: AppHandle, server_id: String) -> Result<(), String> {
+    servers::backends::start_server(app, server_id)
+}
+
+#[tauri::command]
+async fn install_server(app: AppHandle, server_id: String) -> Result<(), String> {
+    servers::backends::install_server(app, server_id).await
+}
+
+#[tauri::command]
+fn stop_server(app: AppHandle, server_id: String) -> Result<(), String> {
+    servers::backends::stop_server(&app, &server_id)
+}
+
+#[tauri::command]
+fn send_server_command(server_id: String, command: String) -> Result<(), String> {
+    servers::backends::send_server_command(&server_id, &command)
+}
+
+#[tauri::command]
+async fn list_server_versions(engine: String) -> Result<Vec<String>, String> {
+    servers::backends::list_server_versions(&engine).await
+}
+
+#[tauri::command]
+fn get_server_network_settings() -> servers::ServerNetworkSettings {
+    servers::load_server_settings()
+}
+
+#[tauri::command]
+fn save_server_network_settings(settings: servers::ServerNetworkSettings) -> Result<(), String> {
+    servers::save_server_settings(&settings)
+}
+
+#[tauri::command]
+fn detect_tunnelers() -> Vec<servers::TunnelerTool> {
+    servers::network::detect_tunnelers()
+}
+
+#[tauri::command]
+async fn start_server_tunneler(
+    app: AppHandle,
+    server_id: String,
+    tool: String,
+    custom_cmd: Option<String>,
+) -> Result<(), String> {
+    servers::backends::start_tunneler_for_server(app, server_id, tool, custom_cmd).await
+}
+
+#[tauri::command]
+async fn stop_server_tunneler(app: AppHandle, server_id: String) -> Result<(), String> {
+    servers::backends::stop_tunneler_for_server(app, server_id).await
+}
+
+#[tauri::command]
+async fn recheck_server_connectivity(app: AppHandle, server_id: String) -> Result<(), String> {
+    servers::backends::recheck_connectivity_for_server(app, server_id).await
+}
+
+#[tauri::command]
+async fn approve_server_join(
+    app: AppHandle,
+    server_id: String,
+    request_id: String,
+    approved: bool,
+) -> Result<(), String> {
+    servers::backends::approve_server_join(app, server_id, request_id, approved).await
+}
+
+#[tauri::command]
+async fn check_coordination_health(coord_url: String) -> Result<serde_json::Value, String> {
+    servers::coord::check_coordination_health(&coord_url).await
+}
+
+#[tauri::command]
+async fn lookup_invite_code(coord_url: String, code: String) -> Result<servers::ResolvedInvite, String> {
+    servers::coord::lookup_invite_code(&coord_url, &code).await
+}
+
+#[tauri::command]
+async fn join_server_by_code(
+    code: String,
+    username: String,
+) -> Result<servers::JoinSessionResult, String> {
+    let cfg = servers::load_server_settings();
+    servers::coord::connect_with_invite_code(&cfg, &code, &username).await
+}
+
+#[tauri::command]
+async fn join_server_by_input(
+    input: String,
+    username: String,
+) -> Result<servers::JoinSessionResult, String> {
+    let digits: String = input.chars().filter(|c| c.is_ascii_digit()).collect();
+    let only_digits_or_dash = input.trim().chars().all(|c| c.is_ascii_digit() || c == '-' || c == ' ');
+    if only_digits_or_dash && digits.len() == 6 {
+        let cfg = servers::load_server_settings();
+        servers::coord::connect_with_invite_code(&cfg, &digits, &username).await
+    } else {
+        servers::coord::connect_direct_address(&input).await
+    }
+}
+
+#[tauri::command]
+async fn list_shared_ips() -> Vec<servers::SharedServerIp> {
+    let settings = servers::load_server_settings();
+    servers::coord::list_shared_ips(&settings.coordination_url).await
+}
+
+#[tauri::command]
+fn get_all_backend_capabilities() -> Vec<servers::BackendCapabilities> {
+    use servers::{ServerBackend, ServerEngine, adapters::capabilities_for};
+    vec![
+        capabilities_for(&ServerBackend::Java, &ServerEngine::Vanilla),
+        capabilities_for(&ServerBackend::Java, &ServerEngine::Paper),
+        capabilities_for(&ServerBackend::Java, &ServerEngine::Pufferfish),
+        capabilities_for(&ServerBackend::Java, &ServerEngine::Fabric),
+        capabilities_for(&ServerBackend::Java, &ServerEngine::Forge),
+        capabilities_for(&ServerBackend::Java, &ServerEngine::NeoForge),
+        capabilities_for(&ServerBackend::Pumpkin, &ServerEngine::Pumpkin),
+    ]
+}
+
+#[tauri::command]
+fn duplicate_server(id: String) -> Result<servers::ManagedServer, String> {
+    servers::duplicate_server(&id)
+}
+
+#[tauri::command]
+fn import_server_directory(
+    source_path: String,
+    name_override: Option<String>,
+) -> Result<servers::ManagedServer, String> {
+    servers::import_server_directory(&source_path, name_override.as_deref())
+}
+
+#[tauri::command]
+async fn restart_server(app: AppHandle, server_id: String) -> Result<(), String> {
+    servers::backends::restart_server(app, server_id).await
+}
+
+#[tauri::command]
+fn force_stop_server(app: AppHandle, server_id: String) -> Result<(), String> {
+    servers::backends::force_stop_server(&app, &server_id)
+}
+
+#[tauri::command]
+async fn update_server_software(
+    app: AppHandle,
+    server_id: String,
+    target_engine: servers::ServerEngine,
+    target_version: String,
+) -> Result<servers::ManagedServer, String> {
+    servers::backends::update_server_software(app, server_id, target_engine, target_version).await
+}
+
+#[tauri::command]
+fn get_server_players(server_id: String) -> Result<servers::features::PlayerSnapshot, String> {
+    servers::features::get_server_players(&server_id)
+}
+
+#[tauri::command]
+async fn perform_player_action(
+    server_id: String,
+    username: String,
+    action: String,
+    reason: Option<String>,
+) -> Result<(), String> {
+    servers::features::perform_player_action(&server_id, &username, &action, reason.as_deref()).await
+}
+
+#[tauri::command]
+fn list_server_worlds(server_id: String) -> Result<Vec<servers::features::ServerWorldInfo>, String> {
+    servers::features::list_server_worlds(&server_id)
+}
+
+#[tauri::command]
+fn set_active_server_world(server_id: String, folder: String) -> Result<(), String> {
+    servers::features::set_active_server_world(&server_id, &folder)
+}
+
+#[tauri::command]
+fn rename_server_world(
+    server_id: String,
+    old_folder: String,
+    new_folder: String,
+) -> Result<(), String> {
+    servers::features::rename_server_world(&server_id, &old_folder, &new_folder)
+}
+
+#[tauri::command]
+fn delete_server_world(server_id: String, folder: String) -> Result<(), String> {
+    servers::features::delete_server_world(&server_id, &folder)
+}
+
+#[tauri::command]
+fn import_server_world(
+    server_id: String,
+    source_path: String,
+    world_name: Option<String>,
+) -> Result<(), String> {
+    servers::features::import_server_world(&server_id, &source_path, world_name.as_deref())
+}
+
+#[tauri::command]
+fn export_server_world(server_id: String, folder: String, dest_zip: String) -> Result<(), String> {
+    servers::features::export_server_world(&server_id, &folder, &dest_zip)
+}
+
+#[tauri::command]
+fn list_server_addons(server_id: String) -> Result<Vec<servers::features::ServerAddon>, String> {
+    servers::features::list_server_addons(&server_id)
+}
+
+#[tauri::command]
+async fn search_server_addons(
+    server_id: String,
+    query: String,
+) -> Result<Vec<servers::features::AddonSearchHit>, String> {
+    servers::features::search_server_addons(&server_id, &query).await
+}
+
+#[tauri::command]
+async fn install_server_addon(
+    server_id: String,
+    project_id: String,
+) -> Result<servers::features::ServerAddon, String> {
+    servers::features::install_server_addon(&server_id, &project_id).await
+}
+
+#[tauri::command]
+fn toggle_server_addon(server_id: String, filename: String, enabled: bool) -> Result<(), String> {
+    servers::features::toggle_server_addon(&server_id, &filename, enabled)
+}
+
+#[tauri::command]
+fn delete_server_addon(server_id: String, filename: String) -> Result<(), String> {
+    servers::features::delete_server_addon(&server_id, &filename)
+}
+
+#[tauri::command]
+async fn update_server_addons(server_id: String) -> Result<u32, String> {
+    servers::features::update_server_addons(&server_id).await
+}
+
+#[tauri::command]
+fn list_server_config_files(server_id: String) -> Result<Vec<String>, String> {
+    servers::features::list_server_config_files(&server_id)
+}
+
+#[tauri::command]
+fn read_server_config_file(server_id: String, rel_path: String) -> Result<String, String> {
+    servers::features::read_server_config_file(&server_id, &rel_path)
+}
+
+#[tauri::command]
+fn save_server_config_file(
+    server_id: String,
+    rel_path: String,
+    content: String,
+) -> Result<(), String> {
+    servers::features::save_server_config_file(&server_id, &rel_path, &content)
+}
+
+#[tauri::command]
+fn list_server_backups(server_id: String) -> Result<Vec<servers::features::ServerBackup>, String> {
+    servers::features::list_server_backups(&server_id)
+}
+
+#[tauri::command]
+async fn create_server_backup(
+    server_id: String,
+    reason: Option<String>,
+    world_only: Option<String>,
+) -> Result<servers::features::ServerBackup, String> {
+    let srv = servers::load_servers()
+        .into_iter()
+        .find(|s| s.id == server_id)
+        .ok_or_else(|| "Server not found.".to_string())?;
+    tokio::task::spawn_blocking(move || {
+        servers::features::create_backup_internal(
+            &srv,
+            reason.as_deref().unwrap_or("manual"),
+            world_only.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn verify_server_backup(server_id: String, backup_id: String) -> Result<bool, String> {
+    servers::features::verify_server_backup(&server_id, &backup_id)
+}
+
+#[tauri::command]
+async fn restore_server_backup(server_id: String, backup_id: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        servers::features::restore_server_backup(&server_id, &backup_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn export_server_backup(
+    server_id: String,
+    backup_id: String,
+    dest_path: String,
+) -> Result<(), String> {
+    servers::features::export_server_backup(&server_id, &backup_id, &dest_path)
+}
+
+#[tauri::command]
+fn delete_server_backup(server_id: String, backup_id: String) -> Result<(), String> {
+    servers::features::delete_server_backup(&server_id, &backup_id)
+}
+
+#[tauri::command]
+fn get_update_history(server_id: String) -> Result<Vec<servers::features::UpdateRecord>, String> {
+    servers::features::get_update_history(&server_id)
+}
+
+#[tauri::command]
+fn read_server_log_tail(server_id: String, max_lines: Option<usize>) -> Result<Vec<String>, String> {
+    servers::features::read_server_log_tail(&server_id, max_lines.unwrap_or(150))
 }
 
 #[tauri::command]
@@ -263,6 +638,7 @@ pub fn run() {
                 mc::horizon::set_bundled_dir(resources.join("horizon"));
             }
             mc::horizon::spawn_updater(app.handle().clone());
+            servers::backends::spawn_auto_start_servers(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -283,6 +659,61 @@ pub fn run() {
             import_instance_directory,
             import_instance_zip,
             launch_instance,
+            launch_instance_to_server,
+            get_servers,
+            create_server,
+            update_server,
+            delete_server,
+            open_server_folder,
+            get_server_statuses,
+            install_server,
+            start_server,
+            stop_server,
+            send_server_command,
+            list_server_versions,
+            get_server_network_settings,
+            save_server_network_settings,
+            detect_tunnelers,
+            start_server_tunneler,
+            stop_server_tunneler,
+            recheck_server_connectivity,
+            approve_server_join,
+            check_coordination_health,
+            lookup_invite_code,
+            join_server_by_code,
+            join_server_by_input,
+            list_shared_ips,
+            get_all_backend_capabilities,
+            duplicate_server,
+            import_server_directory,
+            restart_server,
+            force_stop_server,
+            update_server_software,
+            get_server_players,
+            perform_player_action,
+            list_server_worlds,
+            set_active_server_world,
+            rename_server_world,
+            delete_server_world,
+            import_server_world,
+            export_server_world,
+            list_server_addons,
+            search_server_addons,
+            install_server_addon,
+            toggle_server_addon,
+            delete_server_addon,
+            update_server_addons,
+            list_server_config_files,
+            read_server_config_file,
+            save_server_config_file,
+            list_server_backups,
+            create_server_backup,
+            verify_server_backup,
+            restore_server_backup,
+            export_server_backup,
+            delete_server_backup,
+            get_update_history,
+            read_server_log_tail,
             kill_instance,
             get_running_instances,
             list_instance_mods,

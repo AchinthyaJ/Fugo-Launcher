@@ -23,8 +23,7 @@ import {
   Trash2,
   Image as ImageIcon,
   FolderDown,
-  Layers,
-  Server
+  Layers
 } from "lucide-react";
 import ArtworkBackground from "./components/ArtworkBackground";
 import CustomizeTab from "./components/CustomizeTab";
@@ -38,6 +37,8 @@ import type { Account, Instance } from "./model";
 import AccountSwitcher from "./components/AccountSwitcher";
 import Welcome from "./components/Welcome";
 import MicrosoftSignIn from "./components/MicrosoftSignIn";
+import ToggleSwitch from "./components/ToggleSwitch";
+import ServersTab from "./components/ServersTab";
 
 
 interface LauncherSettings {
@@ -779,7 +780,7 @@ export default function App() {
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#07080D] text-[#F3F4F6] select-none">
       {/* Fixed original atmospheric Fugo misty mountain background */}
-      <ArtworkBackground src={backgroundSrc(prefs)} />
+      <ArtworkBackground src={backgroundSrc(prefs)} mode={activeTab === "home" ? "home" : "pages"} />
       {microsoftDialog}
 
       {/* Floating chrome: brand, section dock, profile and window controls */}
@@ -879,7 +880,7 @@ export default function App() {
             TAB 2: INSTANCES PAGE (Fugo Launcher Profiles Deck & Dashboard)
             ========================================================================= */}
         {activeTab === "instances" && (
-          <div className="px-8 pb-12 pt-24 max-w-6xl mx-auto space-y-6 overflow-y-auto h-full">
+          <div className="fugo-tab-enter px-8 pb-12 pt-26 max-w-6xl mx-auto space-y-6 overflow-y-auto h-full">
             {currentDashboardInstance ? (
               <InstanceDashboard
                 instance={currentDashboardInstance}
@@ -958,7 +959,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(true)}
-                  className="h-8 px-3.5 rounded-[10px] bg-[#E86A17] hover:bg-[#F97316] text-white text-[12px] font-bold flex items-center gap-1.5 transition-all shadow-md shadow-[#E86A17]/25 cursor-pointer active:scale-95"
+                  className="fugo-btn-primary h-[34px] px-3.5 text-[12px] font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>New Instance</span>
@@ -1021,7 +1022,7 @@ export default function App() {
                       {/* Top Row: Icon Container, Loader Badge, Menu Button */}
                       <div className="flex items-center justify-between">
                         {/* Icon */}
-                        <div className="w-9 h-9 rounded-lg bg-[#141824]/90 border border-white/10 p-1.5 flex items-center justify-center shadow">
+                        <div className="w-9 h-9 rounded-[10px] bg-[#0A0E18]/75 border border-white/20 p-1.5 flex items-center justify-center shadow">
                           <img
                             src={isFugo ? "/assets/fugo-logo-transparent.png" : "/assets/minecraft_icon.png"}
                             alt=""
@@ -1056,7 +1057,7 @@ export default function App() {
                             {contextMenuInstanceId === inst.id && (
                               <div
                                 onClick={(e) => e.stopPropagation()}
-                                className="absolute right-0 top-7 w-48 rounded-xl bg-[#121622] border border-white/15 shadow-2xl p-1 z-30 flex flex-col text-xs"
+                                className="glass-popover absolute right-0 top-7 w-48 p-1 z-30 flex flex-col text-xs"
                               >
                                 <button
                                   type="button"
@@ -1065,10 +1066,10 @@ export default function App() {
                                     setDashboardInstance(inst);
                                     setContextMenuInstanceId(null);
                                   }}
-                                  className="flex items-center gap-2 px-3 py-2 rounded-lg text-[#FFA048] hover:bg-white/10 text-left transition-colors cursor-pointer font-semibold"
+                                  className="flex items-center gap-2 px-3 py-2 rounded-[12px] text-[#FFA048] hover:bg-white/10 text-left transition-colors cursor-pointer font-semibold"
                                 >
                                   <Layers className="w-3.5 h-3.5 text-[#E86A17]" />
-                                  <span>📊 View Dashboard</span>
+                                  <span>View Dashboard</span>
                                 </button>
 
                                 <button
@@ -1077,10 +1078,10 @@ export default function App() {
                                     setEditingInstance({ ...inst });
                                     setContextMenuInstanceId(null);
                                   }}
-                                  className="flex items-center gap-2 px-3 py-2 rounded-lg text-white/90 hover:bg-white/10 text-left transition-colors cursor-pointer"
+                                  className="flex items-center gap-2 px-3 py-2 rounded-[12px] text-white/90 hover:bg-white/10 text-left transition-colors cursor-pointer"
                                 >
                                   <Pencil className="w-3.5 h-3.5 text-[#E86A17]" />
-                                  <span>✎ Edit Instance</span>
+                                  <span>Edit Instance</span>
                                 </button>
 
                                 <button
@@ -1089,10 +1090,10 @@ export default function App() {
                                     if (isTauri()) invoke("open_instance_folder", { id: inst.id });
                                     setContextMenuInstanceId(null);
                                   }}
-                                  className="flex items-center gap-2 px-3 py-2 rounded-lg text-white/90 hover:bg-white/10 text-left transition-colors cursor-pointer"
+                                  className="flex items-center gap-2 px-3 py-2 rounded-[12px] text-white/90 hover:bg-white/10 text-left transition-colors cursor-pointer"
                                 >
                                   <FolderOpen className="w-3.5 h-3.5 text-blue-400" />
-                                  <span>📂 Open Folder</span>
+                                  <span>Open Folder</span>
                                 </button>
 
                                 <button
@@ -1101,10 +1102,10 @@ export default function App() {
                                     setEditingInstance({ ...inst });
                                     setContextMenuInstanceId(null);
                                   }}
-                                  className="flex items-center gap-2 px-3 py-2 rounded-lg text-white/90 hover:bg-white/10 text-left transition-colors cursor-pointer"
+                                  className="flex items-center gap-2 px-3 py-2 rounded-[12px] text-white/90 hover:bg-white/10 text-left transition-colors cursor-pointer"
                                 >
                                   <ImageIcon className="w-3.5 h-3.5 text-purple-400" />
-                                  <span>🖼 Change Cover</span>
+                                  <span>Change Cover</span>
                                 </button>
 
                                 <div className="h-[1px] bg-white/10 my-1" />
@@ -1115,10 +1116,10 @@ export default function App() {
                                     setDeletingInstanceId(inst.id);
                                     setContextMenuInstanceId(null);
                                   }}
-                                  className="flex items-center gap-2 px-3 py-2 rounded-lg text-rose-400 hover:bg-rose-500/10 text-left transition-colors cursor-pointer"
+                                  className="flex items-center gap-2 px-3 py-2 rounded-[12px] text-rose-400 hover:bg-rose-500/12 text-left transition-colors cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5 text-rose-400" />
-                                  <span>🗑 Delete Instance</span>
+                                  <span>Delete Instance</span>
                                 </button>
                               </div>
                             )}
@@ -1149,7 +1150,7 @@ export default function App() {
                     {/* Interactive Hover Action Overlay */}
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="absolute inset-0 z-20 flex items-center justify-center gap-2.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 bg-[#0A0D18]/85 backdrop-blur-[6px] pointer-events-none group-hover:pointer-events-auto"
+                      className="absolute inset-0 z-20 flex items-center justify-center gap-2.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 bg-black/65 pointer-events-none group-hover:pointer-events-auto"
                     >
                       {/* Console Logs button (>_) */}
                       <button
@@ -1211,16 +1212,16 @@ export default function App() {
             TAB 3: MODS PAGE (Modrinth Store)
             ========================================================================= */}
         {activeTab === "mods" && (
-          <div className="px-8 pb-8 pt-28 max-w-6xl mx-auto space-y-6 overflow-y-auto h-full">
-            <div className="flex items-center justify-between">
+          <div className="fugo-tab-enter px-8 pb-10 pt-26 max-w-6xl mx-auto space-y-6 overflow-y-auto h-full">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
               <div>
-                <h1 className="text-2xl font-bold text-white tracking-tight">Mods (Modrinth)</h1>
-                <p className="text-[13px] text-white/70 mt-0.5">
-                  Browse and install mods directly into <span className="text-[#E86A17] font-semibold">{selectedInstance?.name}</span>
+                <h1 className="text-[20px] font-bold text-white tracking-tight">Mods (Modrinth)</h1>
+                <p className="text-[12px] text-[#8E96A8] mt-0.5">
+                  Browse and install mods directly into <span className="text-[#FFA048] font-semibold">{selectedInstance?.name}</span>
                 </p>
               </div>
 
-              <form onSubmit={handleModSearch} className="flex items-center gap-2">
+              <form onSubmit={handleModSearch} className="flex flex-wrap items-center gap-2">
                 <Dropdown
                   ariaLabel="Content type"
                   className="w-40"
@@ -1256,12 +1257,12 @@ export default function App() {
                     placeholder={`Search Modrinth ${modType === "mod" ? "mods" : modType === "modpack" ? "modpacks" : modType === "resourcepack" ? "resource packs" : "shader packs"}...`}
                     value={modQuery}
                     onChange={(e) => setModQuery(e.target.value)}
-                    className="h-9 w-64 pl-9 pr-3 rounded-xl bg-[#141824] border border-[#23293D] text-[13px] text-white placeholder-[#8E96A8] focus:outline-none focus:border-[#E86A17]"
+                    className="fugo-input h-9 w-64 pl-9 pr-3 text-[13px] placeholder-[#8E96A8]"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#E86A17] text-white text-xs font-bold hover:bg-[#F97316] transition-colors"
+                  className="fugo-btn-primary h-9 px-4 text-xs font-bold cursor-pointer"
                 >
                   Search
                 </button>
@@ -1274,19 +1275,19 @@ export default function App() {
                 <span>Searching Modrinth...</span>
               </div>
             ) : modResults.length > 0 ? (
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {modResults.map((mod) => {
                   const isInstalled = modType === "mod" && installedMods.some((m) => m.name.toLowerCase() === mod.title.toLowerCase() || m.filename.includes(mod.slug));
                   const isInstalling = installingModId === mod.project_id;
 
                   return (
-                    <div key={mod.project_id} className="rounded-[18px] p-5 glass border border-white/[0.08] flex flex-col justify-between">
+                    <div key={mod.project_id} className="fugo-panel p-5 flex flex-col justify-between hover:border-white/[0.18]">
                       <div className="space-y-3">
                         <div className="flex items-start gap-3">
                           {mod.icon_url ? (
-                            <img src={mod.icon_url} alt={mod.title} className="w-11 h-11 rounded-lg object-contain bg-black/30" />
+                            <img src={mod.icon_url} alt={mod.title} className="w-11 h-11 rounded-[12px] object-contain bg-black/30 border border-white/[0.08]" />
                           ) : (
-                            <div className="w-11 h-11 rounded-lg bg-[#E86A17]/20 flex items-center justify-center font-bold text-[#E86A17]">
+                            <div className="w-11 h-11 rounded-[12px] bg-[#E86A17]/20 border border-[#E86A17]/30 flex items-center justify-center font-bold text-[#FFA048]">
                               {mod.title.charAt(0)}
                             </div>
                           )}
@@ -1306,12 +1307,12 @@ export default function App() {
                         <button
                           onClick={() => handleInstallMod(mod)}
                           disabled={isInstalled || isInstalling}
-                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold ${
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[12px] text-xs font-bold transition-all cursor-pointer ${
                             isInstalled
-                              ? "bg-emerald-500/20 text-emerald-400"
+                              ? "bg-emerald-500/20 border border-emerald-500/30 text-emerald-400"
                               : isInstalling
-                              ? "bg-[#E86A17]/20 text-[#E86A17] animate-pulse"
-                              : "bg-[#1A1F2C] border border-[#E86A17]/50 text-[#E86A17] hover:bg-[#E86A17] hover:text-white transition-colors"
+                              ? "bg-[#E86A17]/20 border border-[#E86A17]/30 text-[#FFA048] animate-pulse"
+                              : "bg-white/[0.06] border border-[#E86A17]/45 text-[#FFA048] hover:bg-[#E86A17] hover:text-white"
                           }`}
                         >
                           {isInstalled ? <Check className="w-3.5 h-3.5" /> : isInstalling ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
@@ -1323,7 +1324,7 @@ export default function App() {
                 })}
               </div>
             ) : (
-              <div className="text-center py-20 glass rounded-[18px] border border-white/[0.08]">
+              <div className="text-center py-20 fugo-panel">
                 <Puzzle className="w-10 h-10 mx-auto text-[#8E96A8] mb-2" />
                 <h3 className="text-base font-bold text-white">Search Modrinth</h3>
                 <p className="text-xs text-[#8E96A8] mt-1">Search and install thousands of mods with one click</p>
@@ -1367,15 +1368,15 @@ export default function App() {
             TAB 5: SETTINGS
             ========================================================================= */}
         {activeTab === "settings" && (
-          <div className="px-8 pb-8 pt-28 max-w-4xl mx-auto space-y-6 overflow-y-auto h-full">
-            <div>
-              <h1 className="text-2xl font-bold text-white tracking-tight">Settings & Engine</h1>
-              <p className="text-[13px] text-white/70 mt-0.5">Configure graphics offload, memory, and Horizon Rust engine</p>
+          <div className="fugo-tab-enter px-8 pb-10 pt-26 max-w-4xl mx-auto space-y-6 overflow-y-auto h-full">
+            <div className="border-b border-white/[0.08] pb-4">
+              <h1 className="text-[20px] font-bold text-white tracking-tight">Settings & Engine</h1>
+              <p className="text-[12px] text-[#8E96A8] mt-0.5">Configure graphics offload, memory, and Horizon Rust engine</p>
             </div>
 
             <div className="space-y-4">
               {/* Horizon Rust Engine Compiler */}
-              <div className="rounded-[18px] p-6 glass border border-white/[0.08] flex items-center justify-between">
+              <div className="fugo-panel p-6 flex items-center justify-between gap-4">
                 <div>
                   <h3 className="text-base font-bold text-white flex items-center gap-2">
                     <Zap className="w-5 h-5 text-[#E86A17]" />
@@ -1389,20 +1390,20 @@ export default function App() {
                 <button
                   onClick={handleBuildHorizon}
                   disabled={isBuildingHorizon}
-                  className="px-4 py-2 rounded-xl bg-[#E86A17] text-white text-xs font-bold hover:bg-[#F97316] transition-colors"
+                  className="fugo-btn-primary px-4 py-2 text-xs font-bold cursor-pointer"
                 >
                   {isBuildingHorizon ? "Compiling Engine..." : "Compile Engine"}
                 </button>
               </div>
 
               {buildStatus && (
-                <div className="p-3 rounded-xl bg-[#090B12] border border-white/[0.08] font-mono text-xs text-emerald-400">
+                <div className="p-3.5 rounded-[14px] bg-black/65 border border-white/15 font-mono text-xs text-emerald-300">
                   {buildStatus}
                 </div>
               )}
 
               {/* Hardware Acceleration */}
-              <div className="rounded-[18px] p-6 glass border border-white/[0.08] space-y-4">
+              <div className="fugo-panel p-6 space-y-4">
                 <h3 className="text-base font-bold text-white flex items-center gap-2">
                   <Cpu className="w-5 h-5 text-[#E86A17]" />
                   Performance Acceleration
@@ -1415,11 +1416,10 @@ export default function App() {
                       Sets `__NV_PRIME_RENDER_OFFLOAD=1` and Vulkan wgpu backend
                     </p>
                   </div>
-                  <input
-                    type="checkbox"
+                  <ToggleSwitch
+                    ariaLabel="NVIDIA PRIME Discrete GPU Offload"
                     checked={settings.discrete_gpu}
-                    onChange={(e) => setSettings({ ...settings, discrete_gpu: e.target.checked })}
-                    className="w-4 h-4 accent-[#E86A17] cursor-pointer"
+                    onChange={(checked) => setSettings({ ...settings, discrete_gpu: checked })}
                   />
                 </div>
 
@@ -1443,9 +1443,9 @@ export default function App() {
               </div>
 
               {/* Horizon Rust Edition */}
-              <div className="rounded-[18px] p-6 glass border border-white/[0.08] space-y-4">
+              <div className="fugo-panel p-6 space-y-4">
                 <h3 className="text-base font-bold text-white">Horizon Rust Edition</h3>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-4">
                   <div>
                     <h4 className="text-sm font-semibold text-white">Update Horizon automatically</h4>
                     <p className="text-xs text-[#8E96A8]">
@@ -1455,37 +1455,35 @@ export default function App() {
                       {!horizonUpdate && "Checks GitHub every 30 minutes while the launcher is open. Only for the Rust Edition."}
                     </p>
                   </div>
-                  <input
-                    type="checkbox"
+                  <ToggleSwitch
+                    ariaLabel="Update Horizon automatically"
                     checked={settings.horizon_auto_update}
-                    onChange={(e) => setSettings({ ...settings, horizon_auto_update: e.target.checked })}
-                    className="w-4 h-4 accent-[#E86A17] cursor-pointer"
+                    onChange={(checked) => setSettings({ ...settings, horizon_auto_update: checked })}
                   />
                 </div>
               </div>
 
               {/* Game */}
-              <div className="rounded-[18px] p-6 glass border border-white/[0.08] space-y-4">
+              <div className="fugo-panel p-6 space-y-4">
                 <h3 className="text-base font-bold text-white">Game</h3>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
                   <div>
                     <h4 className="text-sm font-semibold text-white">Performance Mode</h4>
                     <p className="text-xs text-[#8E96A8]">Turns off blur and transitions. Turns on by itself on low-end machines</p>
                   </div>
-                  <input
-                    type="checkbox"
+                  <ToggleSwitch
+                    ariaLabel="Performance Mode"
                     checked={settings.performance_mode}
-                    onChange={(e) => setSettings({ ...settings, performance_mode: e.target.checked })}
-                    className="w-4 h-4 accent-[#E86A17] cursor-pointer"
+                    onChange={(checked) => setSettings({ ...settings, performance_mode: checked })}
                   />
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-2 border-b border-white/[0.08] pb-4">
                   <h4 className="text-sm font-semibold text-white">JVM Arguments</h4>
                   <input
                     type="text"
                     value={settings.jvm_args}
                     onChange={(e) => setSettings({ ...settings, jvm_args: e.target.value })}
-                    className="w-full h-9 px-3 rounded-xl bg-[#141824] border border-[#23293D] text-[13px] text-white focus:outline-none focus:border-[#E86A17]"
+                    className="fugo-input w-full h-9 px-3 text-[13px] select-text"
                   />
                   <p className="text-xs text-[#8E96A8]">Added to every Java game. An instance's own arguments come after these.</p>
                 </div>
@@ -1500,7 +1498,7 @@ export default function App() {
                       min={320}
                       value={settings.window_width}
                       onChange={(e) => setSettings({ ...settings, window_width: Number(e.target.value) })}
-                      className="w-24 h-9 px-3 rounded-xl bg-[#141824] border border-[#23293D] text-[13px] text-white focus:outline-none focus:border-[#E86A17]"
+                      className="fugo-input w-24 h-9 px-3 text-[13px] select-text"
                     />
                     <span className="text-[#8E96A8]">x</span>
                     <input
@@ -1508,25 +1506,25 @@ export default function App() {
                       min={240}
                       value={settings.window_height}
                       onChange={(e) => setSettings({ ...settings, window_height: Number(e.target.value) })}
-                      className="w-24 h-9 px-3 rounded-xl bg-[#141824] border border-[#23293D] text-[13px] text-white focus:outline-none focus:border-[#E86A17]"
+                      className="fugo-input w-24 h-9 px-3 text-[13px] select-text"
                     />
                   </div>
                 </div>
               </div>
 
               {/* Resource Paths */}
-              <div className="rounded-[18px] p-6 glass border border-white/[0.08] space-y-3">
+              <div className="fugo-panel p-6 space-y-3">
                 <h3 className="text-base font-bold text-white flex items-center gap-2">
                   <HardDrive className="w-5 h-5 text-[#E86A17]" />
                   Storage Paths
                 </h3>
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <label className="text-xs text-[#8E96A8] font-semibold">Horizon Prepared Resources</label>
                   <input
                     type="text"
                     value={settings.horizon_resources_path}
                     onChange={(e) => setSettings({ ...settings, horizon_resources_path: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-[#141824] border border-[#23293D] text-xs text-white font-mono"
+                    className="fugo-input w-full px-3 py-2 text-xs font-mono select-text"
                   />
                 </div>
               </div>
@@ -1535,16 +1533,19 @@ export default function App() {
         )}
 
         {/* =========================================================================
-            TAB 6: SERVERS PAGE
+            TAB 6: SERVERS PAGE (kept mounted to prevent state reset / reload flicker)
             ========================================================================= */}
-        {activeTab === "servers" && (
-          <div className="px-8 pb-8 pt-28 max-w-5xl mx-auto h-full flex flex-col items-center justify-center text-center space-y-4">
-            <Server className="w-12 h-12 text-[#E86A17]" />
-            <h1 className="text-2xl font-bold text-white tracking-tight">Servers</h1>
-            <span className="px-3 py-1 rounded-full bg-[#E86A17]/15 border border-[#E86A17]/40 text-[#E86A17] text-[12px] font-bold uppercase tracking-wider">Coming soon</span>
-            <p className="text-[13px] text-white/70 max-w-md">Featured servers and one-click joining will be here.</p>
-          </div>
-        )}
+        <div className={activeTab === "servers" ? "h-full" : "hidden"}>
+          <ServersTab
+            activeAccount={activeAccount}
+            instances={instances}
+            selectedInstanceId={selectedInstanceId}
+            onSelectInstance={setSelectedInstanceId}
+            onLaunchedInstance={(id) =>
+              setRunningInstances((prev) => (prev.includes(id) ? prev : [...prev, id]))
+            }
+          />
+        </div>
       </main>
 
       {/* =========================================================================
@@ -1552,7 +1553,7 @@ export default function App() {
           ========================================================================= */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center fugo-modal-backdrop p-4">
-          <div className="w-full max-w-lg rounded-[20px] p-6 fugo-modal-content space-y-4 shadow-2xl">
+          <div className="w-full max-w-lg p-6 fugo-modal-content space-y-4">
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Plus className="w-4 h-4 text-[#E86A17]" />
@@ -1576,7 +1577,7 @@ export default function App() {
                   placeholder="e.g. Fabulously Optimized"
                   value={newInstanceName}
                   onChange={(e) => setNewInstanceName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[#141824] border border-[#23293D] text-sm text-white mt-1 focus:border-[#E86A17] focus:outline-none"
+                  className="fugo-input w-full px-3 py-2 text-sm text-white mt-1 select-text"
                 />
               </div>
 
@@ -1590,10 +1591,10 @@ export default function App() {
                       setNewInstanceEdition("rust");
                       setNewInstanceVersion("26.3");
                     }}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                    className={`py-2 px-3 rounded-[12px] text-xs font-bold border transition-all flex items-center justify-center gap-2 cursor-pointer ${
                       newInstanceEdition === "rust"
                         ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/60 shadow-sm"
-                        : "bg-[#141824] text-[#8E96A8] border-[#23293D] hover:bg-[#1A2030]"
+                        : "bg-white/[0.04] text-[#9AA3B5] border-white/[0.1] hover:bg-white/[0.08]"
                     }`}
                   >
                     <Zap className="w-3.5 h-3.5 text-emerald-400" />
@@ -1605,10 +1606,10 @@ export default function App() {
                       setNewInstanceEdition("java");
                       setNewInstanceVersion("1.21.1");
                     }}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                    className={`py-2 px-3 rounded-[12px] text-xs font-bold border transition-all flex items-center justify-center gap-2 cursor-pointer ${
                       newInstanceEdition === "java"
-                        ? "bg-[#E86A17]/20 text-[#E86A17] border-[#E86A17]/60 shadow-sm"
-                        : "bg-[#141824] text-[#8E96A8] border-[#23293D] hover:bg-[#1A2030]"
+                        ? "bg-[#E86A17]/20 text-[#FFA048] border-[#E86A17]/60 shadow-sm"
+                        : "bg-white/[0.04] text-[#9AA3B5] border-white/[0.1] hover:bg-white/[0.08]"
                     }`}
                   >
                     <Puzzle className="w-3.5 h-3.5 text-[#E86A17]" />
@@ -1635,7 +1636,7 @@ export default function App() {
                   type="text"
                   value={newInstanceVersion}
                   onChange={(e) => setNewInstanceVersion(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[#141824] border border-[#23293D] text-sm text-white mt-1 focus:border-[#E86A17] focus:outline-none"
+                  className="fugo-input w-full px-3 py-2 text-sm text-white mt-1 select-text"
                 />
               </div>
 
@@ -1666,7 +1667,7 @@ export default function App() {
                       <div
                         key={cov.file}
                         onClick={() => setNewInstanceCover(cov.file)}
-                        className={`relative h-14 rounded-lg overflow-hidden cursor-pointer border transition-all ${
+                        className={`relative h-14 rounded-[12px] overflow-hidden cursor-pointer border transition-all ${
                           isSelected ? "border-[#E86A17] ring-2 ring-[#E86A17]/40 scale-105" : "border-white/10 opacity-70 hover:opacity-100"
                         }`}
                         title={cov.name}
@@ -1686,14 +1687,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowCreateModal(false)}
-                className="px-4 py-2 text-xs font-semibold text-[#8E96A8] hover:text-white transition-colors cursor-pointer"
+                className="px-4 py-2 rounded-[12px] text-xs font-semibold text-[#8E96A8] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={handleCreateInstance}
-                className="px-5 py-2 rounded-xl bg-[#E86A17] text-white text-xs font-bold hover:bg-[#F97316] transition-colors shadow-md shadow-[#E86A17]/25 cursor-pointer active:scale-95"
+                className="fugo-btn-primary px-5 py-2 text-xs font-bold cursor-pointer"
               >
                 Create Instance
               </button>
@@ -1707,7 +1708,7 @@ export default function App() {
           ========================================================================= */}
       {showImportDirModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center fugo-modal-backdrop p-4">
-          <div className="w-full max-w-lg rounded-[20px] p-6 fugo-modal-content space-y-4 shadow-2xl">
+          <div className="w-full max-w-lg p-6 fugo-modal-content space-y-4">
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <FolderOpen className="w-4 h-4 text-[#E86A17]" />
@@ -1735,7 +1736,7 @@ export default function App() {
                     placeholder="/path/to/minecraft/instance"
                     value={importDirPath}
                     onChange={(e) => setImportDirPath(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl bg-[#141824] border border-[#23293D] font-mono text-xs text-white focus:border-[#E86A17] focus:outline-none"
+                    className="fugo-input flex-1 px-3 py-2 font-mono text-xs text-white select-text"
                   />
                   <button
                     type="button"
@@ -1745,7 +1746,7 @@ export default function App() {
                         if (picked) setImportDirPath(picked);
                       }
                     }}
-                    className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs text-white font-semibold transition-all cursor-pointer"
+                    className="fugo-secondary-btn cursor-pointer"
                   >
                     Browse...
                   </button>
@@ -1758,10 +1759,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setImportEdition("auto")}
-                    className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                    className={`py-2 px-2 rounded-[12px] text-[11px] font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                       importEdition === "auto"
                         ? "bg-purple-500/20 text-purple-300 border-purple-500/60 shadow-sm"
-                        : "bg-[#141824] text-[#8E96A8] border-[#23293D] hover:text-white"
+                        : "bg-white/[0.05] text-white/70 border-white/15 hover:text-white hover:bg-white/[0.09]"
                     }`}
                   >
                     <span>⚡ Auto-Detect</span>
@@ -1769,10 +1770,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setImportEdition("rust")}
-                    className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                    className={`py-2 px-2 rounded-[12px] text-[11px] font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                       importEdition === "rust"
                         ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/60 shadow-sm"
-                        : "bg-[#141824] text-[#8E96A8] border-[#23293D] hover:text-white"
+                        : "bg-white/[0.05] text-white/70 border-white/15 hover:text-white hover:bg-white/[0.09]"
                     }`}
                   >
                     <span>🦀 Horizon (Rust)</span>
@@ -1780,10 +1781,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setImportEdition("java")}
-                    className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                    className={`py-2 px-2 rounded-[12px] text-[11px] font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                       importEdition === "java"
                         ? "bg-[#E86A17]/20 text-[#FFA048] border-[#E86A17]/60 shadow-sm"
-                        : "bg-[#141824] text-[#8E96A8] border-[#23293D] hover:text-white"
+                        : "bg-white/[0.05] text-white/70 border-white/15 hover:text-white hover:bg-white/[0.09]"
                     }`}
                   >
                     <span>☕ Java Edition</span>
@@ -1818,7 +1819,7 @@ export default function App() {
           ========================================================================= */}
       {showImportZipModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center fugo-modal-backdrop p-4">
-          <div className="w-full max-w-lg rounded-[20px] p-6 fugo-modal-content space-y-4 shadow-2xl">
+          <div className="w-full max-w-lg p-6 fugo-modal-content space-y-4">
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <FolderDown className="w-4 h-4 text-[#E86A17]" />
@@ -1846,7 +1847,7 @@ export default function App() {
                     placeholder="/path/to/backup.zip"
                     value={importZipPath}
                     onChange={(e) => setImportZipPath(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl bg-[#141824] border border-[#23293D] font-mono text-xs text-white focus:border-[#E86A17] focus:outline-none"
+                    className="fugo-input flex-1 px-3 py-2 font-mono text-xs text-white select-text"
                   />
                   <button
                     type="button"
@@ -1856,7 +1857,7 @@ export default function App() {
                         if (picked) setImportZipPath(picked);
                       }
                     }}
-                    className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs text-white font-semibold transition-all cursor-pointer"
+                    className="fugo-secondary-btn cursor-pointer"
                   >
                     Browse...
                   </button>
@@ -1869,10 +1870,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setImportEdition("auto")}
-                    className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                    className={`py-2 px-2 rounded-[12px] text-[11px] font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                       importEdition === "auto"
                         ? "bg-purple-500/20 text-purple-300 border-purple-500/60 shadow-sm"
-                        : "bg-[#141824] text-[#8E96A8] border-[#23293D] hover:text-white"
+                        : "bg-white/[0.05] text-white/70 border-white/15 hover:text-white hover:bg-white/[0.09]"
                     }`}
                   >
                     <span>⚡ Auto-Detect</span>
@@ -1880,10 +1881,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setImportEdition("rust")}
-                    className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                    className={`py-2 px-2 rounded-[12px] text-[11px] font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                       importEdition === "rust"
                         ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/60 shadow-sm"
-                        : "bg-[#141824] text-[#8E96A8] border-[#23293D] hover:text-white"
+                        : "bg-white/[0.05] text-white/70 border-white/15 hover:text-white hover:bg-white/[0.09]"
                     }`}
                   >
                     <span>🦀 Horizon (Rust)</span>
@@ -1891,10 +1892,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setImportEdition("java")}
-                    className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                    className={`py-2 px-2 rounded-[12px] text-[11px] font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                       importEdition === "java"
                         ? "bg-[#E86A17]/20 text-[#FFA048] border-[#E86A17]/60 shadow-sm"
-                        : "bg-[#141824] text-[#8E96A8] border-[#23293D] hover:text-white"
+                        : "bg-white/[0.05] text-white/70 border-white/15 hover:text-white hover:bg-white/[0.09]"
                     }`}
                   >
                     <span>☕ Java Edition</span>
@@ -1929,7 +1930,7 @@ export default function App() {
           ========================================================================= */}
       {editingInstance && (
         <div className="fixed inset-0 z-50 flex items-center justify-center fugo-modal-backdrop p-4">
-          <div className="w-full max-w-lg rounded-[20px] p-6 fugo-modal-content space-y-4 shadow-2xl">
+          <div className="w-full max-w-lg p-6 fugo-modal-content space-y-4">
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Pencil className="w-4 h-4 text-[#E86A17]" />
@@ -1952,7 +1953,7 @@ export default function App() {
                   type="text"
                   value={editingInstance.name}
                   onChange={(e) => setEditingInstance({ ...editingInstance, name: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-[#141824] border border-[#23293D] text-sm text-white mt-1 focus:border-[#E86A17] focus:outline-none"
+                  className="fugo-input w-full px-3 py-2 text-sm text-white mt-1 select-text"
                 />
               </div>
 
@@ -1970,10 +1971,10 @@ export default function App() {
                         game_version: "26.3"
                       });
                     }}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                    className={`py-2 px-3 rounded-[12px] text-xs font-bold border transition-colors flex items-center justify-center gap-2 cursor-pointer ${
                       editingInstance.edition === "rust"
                         ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/60 shadow-sm"
-                        : "bg-[#141824] text-[#8E96A8] border-[#23293D] hover:text-white"
+                        : "bg-white/[0.05] text-white/70 border-white/15 hover:text-white hover:bg-white/[0.09]"
                     }`}
                   >
                     <span>🦀 Horizon (Rust)</span>
@@ -1987,10 +1988,10 @@ export default function App() {
                         loader: editingInstance.loader === "horizon-rust" ? "vanilla" : editingInstance.loader
                       });
                     }}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                    className={`py-2 px-3 rounded-[12px] text-xs font-bold border transition-colors flex items-center justify-center gap-2 cursor-pointer ${
                       editingInstance.edition === "java"
                         ? "bg-[#E86A17]/20 text-[#FFA048] border-[#E86A17]/60 shadow-sm"
-                        : "bg-[#141824] text-[#8E96A8] border-[#23293D] hover:text-white"
+                        : "bg-white/[0.05] text-white/70 border-white/15 hover:text-white hover:bg-white/[0.09]"
                     }`}
                   >
                     <span>☕ Java Edition</span>
@@ -2037,7 +2038,7 @@ export default function App() {
                   value={editingInstance.java_args || ""}
                   onChange={(e) => setEditingInstance({ ...editingInstance, java_args: e.target.value })}
                   placeholder="-Xmx4G -XX:+UseG1GC"
-                  className="w-full px-3 py-2 rounded-xl bg-[#141824] border border-[#23293D] font-mono text-xs text-white mt-1 focus:border-[#E86A17] focus:outline-none"
+                  className="fugo-input w-full px-3 py-2 font-mono text-xs text-white mt-1 select-text"
                 />
               </div>
 
@@ -2092,7 +2093,7 @@ export default function App() {
           ========================================================================= */}
       {deletingInstanceId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center fugo-modal-backdrop p-4">
-          <div className="w-full max-w-sm rounded-[20px] p-6 fugo-modal-content space-y-4 shadow-2xl">
+          <div className="w-full max-w-sm p-6 fugo-modal-content space-y-4">
             <div className="flex items-center gap-3 text-rose-400">
               <div className="w-9 h-9 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
                 <Trash2 className="w-4 h-4 text-rose-400" />
@@ -2136,7 +2137,7 @@ export default function App() {
           ========================================================================= */}
       {showLogsInstance && (
         <div className="fixed inset-0 z-50 flex items-center justify-center fugo-modal-backdrop p-6">
-          <div className="w-full max-w-3xl h-[460px] rounded-[20px] p-6 fugo-modal-content flex flex-col justify-between shadow-2xl">
+          <div className="w-full max-w-3xl h-[460px] p-6 fugo-modal-content flex flex-col justify-between">
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
               <div className="flex items-center gap-2">
                 <Terminal className="w-4 h-4 text-[#E86A17]" />

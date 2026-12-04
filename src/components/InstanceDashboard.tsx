@@ -244,17 +244,17 @@ export default function InstanceDashboard({
   );
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
+    <div className="fugo-tab-enter space-y-6">
       {/* Top Breadcrumb & Back button */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={onBack}
-            className="fugo-secondary-btn flex items-center gap-2 cursor-pointer hover:bg-white/10 active:scale-95 transition-all"
+            className="fugo-secondary-btn flex items-center gap-2 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5 text-[#E86A17]" />
-            <span className="font-semibold text-xs">← Back to Instances</span>
+            <span className="font-semibold text-xs">Back to Instances</span>
           </button>
           <span className="text-white/20">/</span>
           <span className="text-xs font-semibold text-[#8E96A8] truncate max-w-sm">{instance.name}</span>
@@ -272,7 +272,7 @@ export default function InstanceDashboard({
       </div>
 
       {/* Hero Header Glass Card (72px Cover + Name + Badges + Play/Stop + Stats) */}
-      <div className="relative rounded-[22px] bg-[#0E121E]/80 border border-white/[0.08] p-6 shadow-2xl backdrop-blur-xl overflow-hidden">
+      <div className="relative fugo-panel p-6 overflow-hidden">
         {/* Subtle background glow from cover */}
         <div
           className="absolute -right-20 -top-20 w-80 h-80 opacity-20 filter blur-3xl pointer-events-none rounded-full"
@@ -282,7 +282,7 @@ export default function InstanceDashboard({
         {/* Top Row: Icon + Name/Badges + Play Button */}
         <div className="flex items-center justify-between gap-4 relative z-10">
           <div className="flex items-center gap-4">
-            <div className="w-[72px] h-[72px] rounded-[16px] overflow-hidden bg-black/40 border border-white/10 shadow-lg flex-shrink-0 relative group">
+            <div className="w-[72px] h-[72px] rounded-[12px] overflow-hidden bg-black/40 border border-white/10 shadow-lg flex-shrink-0 relative group">
               <img
                 src={getCoverSrc(instance.banner)}
                 alt=""
@@ -329,10 +329,10 @@ export default function InstanceDashboard({
                   onLaunch(instance);
                 }
               }}
-              className={`h-11 px-7 rounded-[14px] text-white font-bold text-sm flex items-center gap-2.5 transition-all shadow-lg cursor-pointer active:scale-95 ${
+              className={`h-11 px-7 rounded-[12px] text-white font-bold text-sm flex items-center gap-2.5 transition-all shadow-lg cursor-pointer active:scale-95 ${
                 isRunning
-                  ? "bg-red-500/80 hover:bg-red-500 text-white shadow-red-500/30"
-                  : "bg-gradient-to-r from-[#E86A17] to-[#F97316] hover:brightness-110 shadow-[#E86A17]/30 hover:shadow-[#E86A17]/50"
+                  ? "bg-red-500/85 hover:bg-red-500 text-white shadow-red-500/30 border border-red-400/30"
+                  : "fugo-btn-primary"
               }`}
             >
               {isRunning ? (
@@ -421,19 +421,19 @@ export default function InstanceDashboard({
       </div>
 
       {/* Navigation Sub-Tabs Bar */}
-      <div className="flex items-center gap-1.5 border-b border-white/[0.08] pb-2">
+      <div className="flex items-center gap-1.5 border-b border-white/[0.08] pb-2.5">
         <button
           type="button"
           onClick={() => setActiveTab("content")}
-          className={`h-9 px-4 rounded-[10px] text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+          className={`h-9 px-4 rounded-[12px] text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
             activeTab === "content"
-              ? "bg-[#E86A17] text-white shadow-md shadow-[#E86A17]/25"
-              : "text-[#8E96A8] hover:text-white hover:bg-white/[0.05]"
+              ? "fugo-btn-primary"
+              : "text-[#8E96A8] hover:text-white hover:bg-white/[0.06]"
           }`}
         >
           <Puzzle className="w-3.5 h-3.5" />
           <span>Content & Resource Packs</span>
-          <span className="text-[10px] bg-white/10 px-1.5 py-0.2 rounded-full">
+          <span className="text-[10px] bg-white/15 px-1.5 py-0.2 rounded-full">
             {mods.length + resourcePacks.length}
           </span>
         </button>
@@ -441,38 +441,38 @@ export default function InstanceDashboard({
         <button
           type="button"
           onClick={() => setActiveTab("worlds")}
-          className={`h-9 px-4 rounded-[10px] text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+          className={`h-9 px-4 rounded-[12px] text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
             activeTab === "worlds"
-              ? "bg-[#E86A17] text-white shadow-md shadow-[#E86A17]/25"
-              : "text-[#8E96A8] hover:text-white hover:bg-white/[0.05]"
+              ? "fugo-btn-primary"
+              : "text-[#8E96A8] hover:text-white hover:bg-white/[0.06]"
           }`}
         >
           <Globe className="w-3.5 h-3.5" />
           <span>Worlds & Saves</span>
-          <span className="text-[10px] bg-white/10 px-1.5 py-0.2 rounded-full">{worlds.length}</span>
+          <span className="text-[10px] bg-white/15 px-1.5 py-0.2 rounded-full">{worlds.length}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab("screenshots")}
-          className={`h-9 px-4 rounded-[10px] text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+          className={`h-9 px-4 rounded-[12px] text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
             activeTab === "screenshots"
-              ? "bg-[#E86A17] text-white shadow-md shadow-[#E86A17]/25"
-              : "text-[#8E96A8] hover:text-white hover:bg-white/[0.05]"
+              ? "fugo-btn-primary"
+              : "text-[#8E96A8] hover:text-white hover:bg-white/[0.06]"
           }`}
         >
           <ImageIcon className="w-3.5 h-3.5" />
           <span>Screenshots</span>
-          <span className="text-[10px] bg-white/10 px-1.5 py-0.2 rounded-full">{screenshots.length}</span>
+          <span className="text-[10px] bg-white/15 px-1.5 py-0.2 rounded-full">{screenshots.length}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab("settings")}
-          className={`h-9 px-4 rounded-[10px] text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+          className={`h-9 px-4 rounded-[12px] text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
             activeTab === "settings"
-              ? "bg-[#E86A17] text-white shadow-md shadow-[#E86A17]/25"
-              : "text-[#8E96A8] hover:text-white hover:bg-white/[0.05]"
+              ? "fugo-btn-primary"
+              : "text-[#8E96A8] hover:text-white hover:bg-white/[0.06]"
           }`}
         >
           <Settings className="w-3.5 h-3.5" />
@@ -489,7 +489,7 @@ export default function InstanceDashboard({
           <div className="space-y-3">
             {isRust ? (
               /* Rust Edition Informational Notice */
-              <div className="p-7 rounded-[20px] bg-[#0E121E]/80 border border-emerald-500/20 text-center space-y-3 shadow-xl backdrop-blur-md">
+              <div className="p-7 fugo-panel border-emerald-500/20 text-center space-y-3">
                 <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center mx-auto text-emerald-400">
                   <Cpu className="w-6 h-6" />
                 </div>
@@ -531,7 +531,7 @@ export default function InstanceDashboard({
                         placeholder="Filter installed mods..."
                         value={modSearchFilter}
                         onChange={(e) => setModSearchFilter(e.target.value)}
-                        className="h-8 pl-8 pr-3 rounded-lg bg-[#141824] border border-[#23293D] text-xs text-white placeholder-[#8E96A8] focus:border-[#E86A17] focus:outline-none w-48"
+                        className="fugo-input h-8 pl-8 pr-3 text-xs text-white placeholder-[#8E96A8] w-48"
                       />
                     </div>
 
@@ -572,7 +572,7 @@ export default function InstanceDashboard({
                 )}
 
                 {filteredMods.length === 0 ? (
-                  <div className="p-7 rounded-[16px] bg-[#0E121E]/60 border border-white/[0.08] text-center space-y-2">
+                  <div className="p-7 fugo-panel text-center space-y-2">
                     <Puzzle className="w-7 h-7 text-[#8E96A8]/50 mx-auto" />
                     <h4 className="text-xs font-bold text-white/80">No Mods Found</h4>
                     <p className="text-[11px] text-[#8E96A8] max-w-sm mx-auto">
@@ -586,8 +586,8 @@ export default function InstanceDashboard({
                         key={mod.filename}
                         className={`p-3 rounded-[14px] border transition-all flex items-center justify-between gap-3 ${
                           mod.enabled
-                            ? "bg-[#0E121E]/80 border-white/[0.08]"
-                            : "bg-[#0E121E]/40 border-white/[0.04] opacity-50"
+                            ? "bg-[#0A0E18]/75 border-white/[0.15]"
+                            : "bg-[#0A0E18]/45 border-white/[0.08] opacity-50"
                         }`}
                       >
                         <div className="min-w-0 flex-1">
@@ -654,7 +654,7 @@ export default function InstanceDashboard({
                     placeholder="Search resource packs..."
                     value={packSearchFilter}
                     onChange={(e) => setPackSearchFilter(e.target.value)}
-                    className="h-8 pl-8 pr-3 rounded-lg bg-[#141824] border border-[#23293D] text-xs text-white placeholder-[#8E96A8] focus:border-[#E86A17] focus:outline-none w-48"
+                    className="fugo-input h-8 pl-8 pr-3 text-xs text-white placeholder-[#8E96A8] w-48"
                   />
                 </div>
 
@@ -670,7 +670,7 @@ export default function InstanceDashboard({
             </div>
 
             {filteredPacks.length === 0 ? (
-              <div className="p-8 rounded-[16px] bg-[#0E121E]/60 border border-white/[0.08] text-center space-y-2">
+              <div className="p-8 fugo-panel text-center space-y-2">
                 <Package className="w-8 h-8 text-[#8E96A8]/50 mx-auto" />
                 <h4 className="text-xs font-bold text-white/80">No Resource Packs Installed</h4>
                 <p className="text-[11px] text-[#8E96A8] max-w-sm mx-auto">
@@ -693,12 +693,12 @@ export default function InstanceDashboard({
                       key={pack.filename}
                       className={`p-3 rounded-[14px] border transition-all flex items-center justify-between gap-3 ${
                         isEnabled
-                          ? "bg-[#0E121E]/80 border-white/[0.08]"
-                          : "bg-[#0E121E]/40 border-white/[0.04] opacity-50"
+                          ? "bg-[#0A0E18]/75 border-white/[0.15]"
+                          : "bg-[#0A0E18]/45 border-white/[0.08] opacity-50"
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <div className="w-9 h-9 rounded-lg bg-[#141824] border border-white/10 flex items-center justify-center shrink-0">
+                        <div className="w-9 h-9 rounded-[10px] bg-white/[0.08] border border-white/15 flex items-center justify-center shrink-0">
                           <Package className="w-4 h-4 text-[#FFA048]" />
                         </div>
                         <div className="min-w-0 flex-1">
@@ -779,13 +779,13 @@ export default function InstanceDashboard({
             </div>
 
             {shaderPacks.length === 0 ? (
-              <div className="p-4 rounded-[14px] bg-[#0E121E]/40 border border-white/[0.06] text-center text-xs text-[#8E96A8]">
+              <div className="p-4 rounded-[14px] bg-[#0A0E18]/70 border border-white/12 text-center text-xs text-white/70">
                 No custom shaderpacks detected. Drop shaderpack .zip files into the shaderpacks folder.
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-2 max-h-[160px] overflow-y-auto pr-1">
                 {shaderPacks.map((shader) => (
-                  <div key={shader.filename} className="p-2.5 rounded-[12px] bg-[#0E121E]/80 border border-white/[0.08] flex items-center justify-between">
+                  <div key={shader.filename} className="p-2.5 rounded-[12px] bg-[#0A0E18]/75 border border-white/[0.14] flex items-center justify-between">
                     <span className="text-xs font-semibold text-white truncate">{shader.name}</span>
                     <span className="text-[10px] text-[#8E96A8] font-mono">
                       {(shader.size_bytes / (1024 * 1024)).toFixed(1)} MB
@@ -815,7 +815,7 @@ export default function InstanceDashboard({
           </div>
 
           {worlds.length === 0 ? (
-            <div className="p-8 rounded-[16px] bg-[#0E121E]/60 border border-white/[0.08] text-center space-y-2">
+            <div className="p-8 fugo-panel text-center space-y-2">
               <Globe className="w-8 h-8 text-[#8E96A8]/50 mx-auto" />
               <h3 className="text-sm font-bold text-white/80">No Worlds Created Yet</h3>
               <p className="text-xs text-[#8E96A8] max-w-sm mx-auto">
@@ -827,7 +827,7 @@ export default function InstanceDashboard({
               {worlds.map((world) => (
                 <div
                   key={world.filename}
-                  className="p-4 rounded-[16px] bg-[#0E121E]/80 border border-white/[0.08] hover:border-white/20 transition-all space-y-2"
+                  className="p-4 rounded-[16px] bg-[#0A0E18]/75 border border-white/[0.14] hover:border-white/25 transition-all space-y-2"
                 >
                   <div className="flex items-center gap-2">
                     <Globe className="w-4 h-4 text-emerald-400" />
@@ -858,7 +858,7 @@ export default function InstanceDashboard({
           </div>
 
           {screenshots.length === 0 ? (
-            <div className="p-8 rounded-[16px] bg-[#0E121E]/60 border border-white/[0.08] text-center space-y-2">
+            <div className="p-8 fugo-panel text-center space-y-2">
               <ImageIcon className="w-8 h-8 text-[#8E96A8]/50 mx-auto" />
               <h3 className="text-sm font-bold text-white/80">No Screenshots Taken</h3>
               <p className="text-xs text-[#8E96A8] max-w-sm mx-auto">
@@ -887,9 +887,9 @@ export default function InstanceDashboard({
           TAB 4: SETTINGS & CONFIG
           ========================================================================= */}
       {activeTab === "settings" && (
-        <div className="p-6 rounded-[20px] bg-[#0E121E]/80 border border-white/[0.08] space-y-5 max-w-2xl">
+        <div className="p-6 fugo-panel space-y-5 max-w-2xl">
           {isSavedNotice && (
-            <div className="p-3 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-xs font-semibold text-emerald-300 flex items-center gap-2">
+            <div className="p-3 rounded-[12px] bg-emerald-500/15 border border-emerald-500/30 text-xs font-semibold text-emerald-300 flex items-center gap-2">
               <Check className="w-4 h-4 text-emerald-400" />
               <span>Instance settings saved successfully!</span>
             </div>
@@ -901,7 +901,7 @@ export default function InstanceDashboard({
               type="text"
               value={editName}
               onChange={(e) => setEditName(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[#141824] border border-[#23293D] text-sm text-white focus:border-[#E86A17] focus:outline-none"
+              className="fugo-input w-full px-3 py-2 text-sm text-white"
             />
           </div>
 
@@ -911,10 +911,10 @@ export default function InstanceDashboard({
               <button
                 type="button"
                 onClick={() => setEditEdition("rust")}
-                className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                className={`py-2.5 px-3 rounded-[12px] text-xs font-bold border transition-all flex items-center justify-center gap-2 cursor-pointer ${
                   editEdition === "rust"
                     ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/60 shadow-sm"
-                    : "bg-[#141824] text-[#8E96A8] border-[#23293D] hover:text-white"
+                    : "bg-white/[0.04] text-[#9AA3B5] border-white/[0.1] hover:text-white hover:bg-white/[0.08]"
                 }`}
               >
                 <span>🦀 Horizon (Rust)</span>
@@ -922,10 +922,10 @@ export default function InstanceDashboard({
               <button
                 type="button"
                 onClick={() => setEditEdition("java")}
-                className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                className={`py-2.5 px-3 rounded-[12px] text-xs font-bold border transition-all flex items-center justify-center gap-2 cursor-pointer ${
                   editEdition === "java"
                     ? "bg-[#E86A17]/20 text-[#FFA048] border-[#E86A17]/60 shadow-sm"
-                    : "bg-[#141824] text-[#8E96A8] border-[#23293D] hover:text-white"
+                    : "bg-white/[0.04] text-[#9AA3B5] border-white/[0.1] hover:text-white hover:bg-white/[0.08]"
                 }`}
               >
                 <span>☕ Java Edition</span>
@@ -968,7 +968,7 @@ export default function InstanceDashboard({
               value={editJavaArgs}
               onChange={(e) => setEditJavaArgs(e.target.value)}
               placeholder="-Xmx4G -XX:+UseG1GC"
-              className="w-full px-3 py-2 rounded-xl bg-[#141824] border border-[#23293D] font-mono text-xs text-white focus:border-[#E86A17] focus:outline-none"
+              className="fugo-input w-full px-3 py-2 font-mono text-xs text-white"
             />
           </div>
 
@@ -981,7 +981,7 @@ export default function InstanceDashboard({
                   <div
                     key={cov.file}
                     onClick={() => setEditBanner(cov.file)}
-                    className={`relative h-14 rounded-lg overflow-hidden cursor-pointer border transition-all ${
+                    className={`relative h-14 rounded-[12px] overflow-hidden cursor-pointer border transition-all ${
                       isSelected ? "border-[#E86A17] ring-2 ring-[#E86A17]/40 scale-105" : "border-white/10 opacity-70 hover:opacity-100"
                     }`}
                     title={cov.name}
@@ -1000,7 +1000,7 @@ export default function InstanceDashboard({
             <button
               type="button"
               onClick={handleSaveSettings}
-              className="px-6 py-2.5 rounded-xl bg-[#E86A17] hover:bg-[#F97316] text-white text-xs font-bold transition-all shadow-md shadow-[#E86A17]/30 cursor-pointer active:scale-95"
+              className="fugo-btn-primary px-6 py-2.5 text-xs font-bold cursor-pointer"
             >
               Save Changes
             </button>

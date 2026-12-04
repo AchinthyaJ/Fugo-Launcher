@@ -31,7 +31,7 @@ export default function AccountSwitcher({ accounts, onSwitch, onAdd, onRemove, o
   };
 
   return (
-    <div role="menu" className="glass w-60 rounded-2xl p-2 flex flex-col gap-0.5">
+    <div role="menu" className="glass-popover w-64 rounded-[20px] p-2 flex flex-col gap-0.5">
       {accounts.map((a) =>
         confirming === a.id ? (
           <div key={a.id} className="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-[#F87171]/10">
