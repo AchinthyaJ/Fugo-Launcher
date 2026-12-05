@@ -586,8 +586,8 @@ export default function InstanceDashboard({
                         key={mod.filename}
                         className={`p-3 rounded-[14px] border transition-all flex items-center justify-between gap-3 ${
                           mod.enabled
-                            ? "bg-[#0A0E18]/75 border-white/[0.15]"
-                            : "bg-[#0A0E18]/45 border-white/[0.08] opacity-50"
+                            ? "bg-[#0B101C]/28 border-white/18"
+                            : "bg-[#0B101C]/16 border-white/10 opacity-50"
                         }`}
                       >
                         <div className="min-w-0 flex-1">
@@ -693,8 +693,8 @@ export default function InstanceDashboard({
                       key={pack.filename}
                       className={`p-3 rounded-[14px] border transition-all flex items-center justify-between gap-3 ${
                         isEnabled
-                          ? "bg-[#0A0E18]/75 border-white/[0.15]"
-                          : "bg-[#0A0E18]/45 border-white/[0.08] opacity-50"
+                          ? "bg-[#0B101C]/28 border-white/18"
+                          : "bg-[#0B101C]/16 border-white/10 opacity-50"
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -779,13 +779,13 @@ export default function InstanceDashboard({
             </div>
 
             {shaderPacks.length === 0 ? (
-              <div className="p-4 rounded-[14px] bg-[#0A0E18]/70 border border-white/12 text-center text-xs text-white/70">
+              <div className="p-4 rounded-[14px] bg-[#0B101C]/26 border border-white/15 text-center text-xs text-white/70">
                 No custom shaderpacks detected. Drop shaderpack .zip files into the shaderpacks folder.
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-2 max-h-[160px] overflow-y-auto pr-1">
                 {shaderPacks.map((shader) => (
-                  <div key={shader.filename} className="p-2.5 rounded-[12px] bg-[#0A0E18]/75 border border-white/[0.14] flex items-center justify-between">
+                  <div key={shader.filename} className="p-2.5 rounded-[12px] bg-[#0B101C]/28 border border-white/18 flex items-center justify-between">
                     <span className="text-xs font-semibold text-white truncate">{shader.name}</span>
                     <span className="text-[10px] text-[#8E96A8] font-mono">
                       {(shader.size_bytes / (1024 * 1024)).toFixed(1)} MB
@@ -827,7 +827,7 @@ export default function InstanceDashboard({
               {worlds.map((world) => (
                 <div
                   key={world.filename}
-                  className="p-4 rounded-[16px] bg-[#0A0E18]/75 border border-white/[0.14] hover:border-white/25 transition-all space-y-2"
+                  className="p-4 rounded-[16px] bg-[#0B101C]/28 border border-white/18 hover:border-white/32 transition-all space-y-2"
                 >
                   <div className="flex items-center gap-2">
                     <Globe className="w-4 h-4 text-emerald-400" />

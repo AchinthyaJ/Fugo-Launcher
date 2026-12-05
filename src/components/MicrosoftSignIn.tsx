@@ -71,7 +71,7 @@ export default function MicrosoftSignIn({ onSignedIn, onClose }: MicrosoftSignIn
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby="ms-signin-title" className="fixed inset-0 z-[70] flex items-center justify-center bg-[#05060A]/80 p-6 select-none">
+    <div role="dialog" aria-modal="true" aria-labelledby="ms-signin-title" className="fixed inset-0 z-[70] flex items-center justify-center fugo-modal-backdrop p-6 select-none">
       <div className="fugo-rise glass relative w-full max-w-md rounded-[22px] p-7 text-center">
         <button
           type="button"

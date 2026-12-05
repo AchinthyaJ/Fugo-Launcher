@@ -16,14 +16,14 @@ export default function ArtworkBackground({
         src={src}
         alt=""
         draggable={false}
-        className="w-full h-full object-cover object-center scale-105 brightness-[0.74] saturate-[1.06] transition-all duration-300"
+        className="w-full h-full object-cover object-center scale-105 brightness-[0.76] saturate-[1.06] transition-all duration-300"
       />
       {mode === "home" ? (
-        <div className="absolute inset-0 bg-gradient-to-b from-[#07090F]/85 via-[#07090F]/35 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#07090F]/70 via-[#07090F]/25 to-transparent" />
       ) : (
         <>
-          <div className="absolute inset-0 bg-gradient-to-b from-[#07090F]/80 via-[#07090F]/10 to-transparent" />
-          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(7,9,15,0.12)_0%,rgba(7,9,15,0.22)_55%,rgba(7,9,15,0.78)_100%)]" />
+          <div className="absolute inset-0 bg-gradient-to-b from-[#07090F]/68 via-[#07090F]/12 to-transparent" />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(7,9,15,0.1)_0%,rgba(7,9,15,0.22)_58%,rgba(7,9,15,0.65)_100%)]" />
         </>
       )}
     </div>

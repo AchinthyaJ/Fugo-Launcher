@@ -1333,7 +1333,7 @@ export default function ServersTab({
                   return (
                     <div
                       key={entry.id}
-                      className="p-2.5 rounded-[12px] bg-[#0A0E18]/75 border border-white/12 flex flex-wrap items-center justify-between gap-2"
+                      className="p-2.5 rounded-[12px] bg-[#0B101C]/28 border border-white/18 flex flex-wrap items-center justify-between gap-2"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <span
@@ -1594,7 +1594,7 @@ export default function ServersTab({
               </div>
 
               {/* Icon-first Sub-Tabs */}
-              <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl sm:rounded-full bg-[#0A0E18]/65 border border-white/[0.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+              <div className="glass-dock inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl sm:rounded-full">
                 {(
                   [
                     { id: "overview", label: "Overview", Icon: Activity },

@@ -1022,7 +1022,7 @@ export default function App() {
                       {/* Top Row: Icon Container, Loader Badge, Menu Button */}
                       <div className="flex items-center justify-between">
                         {/* Icon */}
-                        <div className="w-9 h-9 rounded-[10px] bg-[#0A0E18]/75 border border-white/20 p-1.5 flex items-center justify-center shadow">
+                        <div className="w-9 h-9 rounded-[10px] bg-white/12 backdrop-blur-md border border-white/25 p-1.5 flex items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">
                           <img
                             src={isFugo ? "/assets/fugo-logo-transparent.png" : "/assets/minecraft_icon.png"}
                             alt=""
