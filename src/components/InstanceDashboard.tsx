@@ -16,10 +16,12 @@ import {
   ShieldCheck,
   Cpu,
   Package,
-  Sparkles
+  Sparkles,
+  RefreshCw
 } from "lucide-react";
 import type { Instance } from "../model";
 import LoaderPicker, { LoaderName } from "./LoaderPicker";
+import GameVersionPicker from "./GameVersionPicker";
 
 const KNOWN_LOADERS: LoaderName[] = ["vanilla", "fabric", "quilt", "forge", "neoforge"];
 /** The loader a Java instance starts from in the settings; Horizon Rust is not a Java loader. */
@@ -92,12 +94,15 @@ export default function InstanceDashboard({
   const [modSearchFilter, setModSearchFilter] = useState("");
   const [packSearchFilter, setPackSearchFilter] = useState("");
   const [scanResult, setScanResult] = useState<string | null>(null);
+  const [updatingSubfolder, setUpdatingSubfolder] = useState<string | null>(null);
+  const [updateNotice, setUpdateNotice] = useState<Record<string, string>>({});
 
   // Editable settings state
   const [editName, setEditName] = useState(instance.name);
   const [editEdition, setEditEdition] = useState<"rust" | "java">(instance.edition);
   const [editLoader, setEditLoader] = useState<LoaderName>(javaLoaderOf(instance.loader));
   const [editLoaderVersion, setEditLoaderVersion] = useState<string | null>(instance.loader_version ?? null);
+  const [editGameVersion, setEditGameVersion] = useState(instance.game_version);
   const [editRam, setEditRam] = useState(instance.memory_max_mb);
   const [editJavaArgs, setEditJavaArgs] = useState(instance.java_args || "");
   const [editBanner, setEditBanner] = useState(instance.banner || "instance_default_cover_1.png");
@@ -138,6 +143,7 @@ export default function InstanceDashboard({
     setEditEdition(instance.edition);
     setEditLoader(javaLoaderOf(instance.loader));
     setEditLoaderVersion(instance.loader_version ?? null);
+    setEditGameVersion(instance.game_version);
     setEditRam(instance.memory_max_mb);
     setEditJavaArgs(instance.java_args || "");
     setEditBanner(instance.banner || "instance_default_cover_1.png");
@@ -201,6 +207,31 @@ export default function InstanceDashboard({
     }
   };
 
+  const handleUpdateContent = async (subfolder: "mods" | "resourcepacks", label: string) => {
+    if (!isTauri()) return;
+    setUpdatingSubfolder(subfolder);
+    try {
+      const result = await invoke<{ updated: string[]; up_to_date: number; failed: string[] }>(
+        "update_instance_content",
+        { instanceId: instance.id, subfolder }
+      );
+      const parts: string[] = [];
+      if (result.updated.length > 0) parts.push(`Updated ${result.updated.length}: ${result.updated.join(", ")}`);
+      if (result.up_to_date > 0) parts.push(`${result.up_to_date} already up to date`);
+      if (result.failed.length > 0) parts.push(`${result.failed.length} failed to update`);
+      setUpdateNotice((prev) => ({
+        ...prev,
+        [subfolder]: parts.length > 0 ? parts.join(" · ") : `No tracked ${label} to update`
+      }));
+      loadData();
+    } catch (err: any) {
+      setUpdateNotice((prev) => ({ ...prev, [subfolder]: `Update failed: ${err}` }));
+    } finally {
+      setUpdatingSubfolder(null);
+      setTimeout(() => setUpdateNotice((prev) => ({ ...prev, [subfolder]: "" })), 6000);
+    }
+  };
+
   const handleSaveSettings = async () => {
     const updated: Instance = {
       ...instance,
@@ -208,7 +239,7 @@ export default function InstanceDashboard({
       edition: editEdition,
       loader: editEdition === "rust" ? "horizon-rust" : editLoader,
       loader_version: editEdition === "java" && editLoader !== "vanilla" ? editLoaderVersion : null,
-      game_version: editEdition === "rust" ? "26.3" : instance.game_version,
+      game_version: editEdition === "rust" ? "26.3" : editGameVersion.trim() || instance.game_version,
       memory_max_mb: editRam,
       java_args: editJavaArgs,
       banner: editBanner
@@ -537,6 +568,16 @@ export default function InstanceDashboard({
 
                     <button
                       type="button"
+                      disabled={updatingSubfolder === "mods"}
+                      onClick={() => handleUpdateContent("mods", "mods")}
+                      className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/10 text-xs font-semibold text-white/90 border border-white/10 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-wait"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 text-[#E86A17] ${updatingSubfolder === "mods" ? "animate-spin" : ""}`} />
+                      <span>{updatingSubfolder === "mods" ? "Updating…" : "Update All Mods"}</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => {
                         const duplicates = mods.filter(
                           (m, i, arr) => arr.findIndex((x) => x.name.toLowerCase() === m.name.toLowerCase()) !== i
@@ -568,6 +609,12 @@ export default function InstanceDashboard({
                 {scanResult && (
                   <div className="p-3 rounded-xl bg-purple-500/10 border border-purple-500/20 text-xs text-purple-200">
                     {scanResult}
+                  </div>
+                )}
+
+                {updateNotice.mods && (
+                  <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-200">
+                    {updateNotice.mods}
                   </div>
                 )}
 
@@ -660,6 +707,16 @@ export default function InstanceDashboard({
 
                 <button
                   type="button"
+                  disabled={updatingSubfolder === "resourcepacks"}
+                  onClick={() => handleUpdateContent("resourcepacks", "resource packs")}
+                  className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/10 text-xs font-semibold text-white/90 border border-white/10 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-wait"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-[#FFA048] ${updatingSubfolder === "resourcepacks" ? "animate-spin" : ""}`} />
+                  <span>{updatingSubfolder === "resourcepacks" ? "Updating…" : "Update All Packs"}</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => onOpenFolder(instance.id)}
                   className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/10 text-xs font-semibold text-white/90 border border-white/10 transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
@@ -668,6 +725,12 @@ export default function InstanceDashboard({
                 </button>
               </div>
             </div>
+
+            {updateNotice.resourcepacks && (
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-200">
+                {updateNotice.resourcepacks}
+              </div>
+            )}
 
             {filteredPacks.length === 0 ? (
               <div className="p-8 fugo-panel text-center space-y-2">
@@ -934,13 +997,16 @@ export default function InstanceDashboard({
           </div>
 
           {editEdition === "java" && (
-            <LoaderPicker
-              loader={editLoader}
-              loaderVersion={editLoaderVersion}
-              gameVersion={instance.game_version}
-              onLoaderChange={setEditLoader}
-              onLoaderVersionChange={setEditLoaderVersion}
-            />
+            <>
+              <GameVersionPicker version={editGameVersion} onChange={setEditGameVersion} />
+              <LoaderPicker
+                loader={editLoader}
+                loaderVersion={editLoaderVersion}
+                gameVersion={editGameVersion}
+                onLoaderChange={setEditLoader}
+                onLoaderVersionChange={setEditLoaderVersion}
+              />
+            </>
           )}
 
           <div>

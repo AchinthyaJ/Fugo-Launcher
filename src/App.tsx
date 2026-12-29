@@ -31,6 +31,7 @@ import { Prefs, applyCursorPack, backgroundSrc, loadPrefs, savePrefs, urlToDataU
 import FloatingDock from "./components/FloatingDock";
 import HomeHero from "./components/HomeHero";
 import LoaderPicker, { LoaderName } from "./components/LoaderPicker";
+import GameVersionPicker from "./components/GameVersionPicker";
 import Dropdown from "./components/Dropdown";
 import InstanceDashboard from "./components/InstanceDashboard";
 import type { Account, Instance } from "./model";
@@ -1630,15 +1631,19 @@ export default function App() {
               )}
 
               {/* Game Version */}
-              <div>
-                <label className="text-xs font-semibold text-[#8E96A8]">Game Version</label>
-                <input
-                  type="text"
-                  value={newInstanceVersion}
-                  onChange={(e) => setNewInstanceVersion(e.target.value)}
-                  className="fugo-input w-full px-3 py-2 text-sm text-white mt-1 select-text"
-                />
-              </div>
+              {newInstanceEdition === "java" ? (
+                <GameVersionPicker version={newInstanceVersion} onChange={setNewInstanceVersion} />
+              ) : (
+                <div>
+                  <label className="text-xs font-semibold text-[#8E96A8]">Game Version</label>
+                  <input
+                    type="text"
+                    value={newInstanceVersion}
+                    readOnly
+                    className="fugo-input w-full px-3 py-2 text-sm text-white mt-1 opacity-70"
+                  />
+                </div>
+              )}
 
               {/* Memory Slider */}
               <div>
@@ -2000,13 +2005,19 @@ export default function App() {
               </div>
 
               {editingInstance.edition === "java" && (
-                <LoaderPicker
-                  loader={(editingInstance.loader as LoaderName) || "vanilla"}
-                  loaderVersion={editingInstance.loader_version ?? null}
-                  gameVersion={editingInstance.game_version}
-                  onLoaderChange={(l) => setEditingInstance({ ...editingInstance, loader: l, loader_version: null })}
-                  onLoaderVersionChange={(v) => setEditingInstance({ ...editingInstance, loader_version: v })}
-                />
+                <>
+                  <GameVersionPicker
+                    version={editingInstance.game_version}
+                    onChange={(v) => setEditingInstance({ ...editingInstance, game_version: v })}
+                  />
+                  <LoaderPicker
+                    loader={(editingInstance.loader as LoaderName) || "vanilla"}
+                    loaderVersion={editingInstance.loader_version ?? null}
+                    gameVersion={editingInstance.game_version}
+                    onLoaderChange={(l) => setEditingInstance({ ...editingInstance, loader: l, loader_version: null })}
+                    onLoaderVersionChange={(v) => setEditingInstance({ ...editingInstance, loader_version: v })}
+                  />
+                </>
               )}
 
               {/* Memory Slider */}

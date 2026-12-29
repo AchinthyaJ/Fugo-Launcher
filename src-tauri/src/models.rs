@@ -120,6 +120,17 @@ pub struct InstalledMod {
     pub size_bytes: u64,
 }
 
+/// What a one-click update of a mods/resourcepacks/shaderpacks folder did.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ContentUpdateResult {
+    /// Names of items that were updated to a newer Modrinth version.
+    pub updated: Vec<String>,
+    /// How many tracked items were already on the newest matching version.
+    pub up_to_date: u32,
+    /// `"<project id>: <error>"` for items a check or download failed for.
+    pub failed: Vec<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LogMessage {
     pub instance_id: String,

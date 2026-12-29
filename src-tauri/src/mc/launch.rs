@@ -13,6 +13,9 @@ use std::sync::Arc;
 use std::thread;
 use tauri::{AppHandle, Emitter};
 
+/// Pins EGL (what Minecraft's window uses under Wayland) to the NVIDIA driver; the GLX vars alone do not reach it.
+const NVIDIA_EGL_VENDOR: &str = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json";
+
 /// The UUID Minecraft gives an offline player: MD5 of `OfflinePlayer:<name>`, as version 3.
 pub fn offline_uuid(username: &str) -> String {
     let mut bytes = md5::compute(format!("OfflinePlayer:{username}")).0;
@@ -179,6 +182,12 @@ async fn run(
             cmd.arg("--server").arg(host).arg("--port").arg(port);
         }
     }
+    if settings.discrete_gpu {
+        cmd.env("__NV_PRIME_RENDER_OFFLOAD", "1")
+            .env("__VK_LAYER_NV_optimus", "NVIDIA_only")
+            .env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")
+            .env("__EGL_VENDOR_LIBRARY_FILENAMES", NVIDIA_EGL_VENDOR);
+    }
     cmd.stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
@@ -268,7 +277,8 @@ async fn run_rust(
             .env("__VK_LAYER_NV_optimus", "NVIDIA_only")
             .env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")
             .env("WGPU_ADAPTER_NAME", "NVIDIA")
-            .env("WGPU_BACKEND", "vulkan");
+            .env("WGPU_BACKEND", "vulkan")
+            .env("__EGL_VENDOR_LIBRARY_FILENAMES", NVIDIA_EGL_VENDOR);
     }
     let child = cmd.spawn().map_err(|e| format!("Could not start the Horizon game: {e}"))?;
     register_running(&id, child.id());

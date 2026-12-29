@@ -539,6 +539,11 @@ async fn download_modrinth_mod(
 }
 
 #[tauri::command]
+async fn update_instance_content(instance_id: String, subfolder: String) -> Result<ContentUpdateResult, String> {
+    modrinth::update_instance_content(&instance_id, &subfolder).await
+}
+
+#[tauri::command]
 fn set_active_skin(skin_url: Option<String>, preset: Option<String>, slim: Option<bool>) -> Result<(), String> {
     accounts::set_active_skin(skin_url, preset, slim.unwrap_or(false))
 }
@@ -732,6 +737,7 @@ pub fn run() {
             delete_instance_mod,
             search_modrinth,
             download_modrinth_mod,
+            update_instance_content,
             get_accounts,
             create_offline_account,
             set_active_skin,

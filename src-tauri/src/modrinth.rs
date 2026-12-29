@@ -3,7 +3,10 @@
 
 use crate::instance_manager::{create_instance, load_instances, update_instance};
 use crate::mc::{http, install};
-use crate::models::{CreateInstanceRequest, EditionType, Instance, InstalledMod, ModrinthHit, ModrinthSearchResult};
+use crate::models::{
+    ContentUpdateResult, CreateInstanceRequest, EditionType, Instance, InstalledMod, ModrinthHit,
+    ModrinthSearchResult,
+};
 use reqwest::header::USER_AGENT;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -343,6 +346,58 @@ pub async fn download_modrinth_mod(
         enabled: true,
         size_bytes: 0,
     })
+}
+
+/// Updates every mod, resource pack or shader pack in `subfolder` that was installed from
+/// Modrinth (tracked in its `.horizon-projects.json` sidecar) to the newest version that fits
+/// the instance. Items dropped in by hand, with no tracked project id, are left alone.
+pub async fn update_instance_content(instance_id: &str, subfolder: &str) -> Result<ContentUpdateResult, String> {
+    let inst = find_instance(instance_id)?;
+    let client = http();
+    let target = Target::for_instance(&inst);
+    let dir = PathBuf::from(&inst.game_dir).join(subfolder);
+    let mut projects = read_projects(&dir);
+
+    let mut result = ContentUpdateResult::default();
+    for (project_id, current_filename) in projects.clone() {
+        match update_one(&client, &target, &dir, &project_id, &current_filename).await {
+            Ok(Some(new_filename)) => {
+                let project = get_project(&client, &project_id).await.ok();
+                let label = project.map(|p| project_name(&p)).unwrap_or_else(|| project_id.clone());
+                result.updated.push(label);
+                projects.insert(project_id, new_filename);
+            }
+            Ok(None) => result.up_to_date += 1,
+            Err(e) => result.failed.push(format!("{project_id}: {e}")),
+        }
+    }
+
+    write_projects(&dir, &projects)?;
+    Ok(result)
+}
+
+/// Downloads the newest matching version of one tracked project if it differs from what is
+/// on disk, returning the new filename, or `None` when it was already up to date.
+async fn update_one(
+    client: &reqwest::Client,
+    target: &Target,
+    dir: &Path,
+    project_id: &str,
+    current_filename: &str,
+) -> Result<Option<String>, String> {
+    let project = get_project(client, project_id).await?;
+    let version = pick_version(client, &project, target).await?;
+    let file = version.main_file().cloned().ok_or("No files found for version")?;
+
+    if file.filename == current_filename && dir.join(current_filename).is_file() {
+        return Ok(None);
+    }
+
+    download_file(client, &file, &dir.join(&file.filename)).await?;
+    if current_filename != file.filename && !current_filename.is_empty() {
+        let _ = fs::remove_file(dir.join(current_filename));
+    }
+    Ok(Some(file.filename))
 }
 
 /// Modrinth modpack index (`modrinth.index.json` in an .mrpack).
