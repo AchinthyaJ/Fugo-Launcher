@@ -151,25 +151,8 @@ fn is_pid_still_ours(_pid: u32) -> bool {
     true
 }
 
-#[cfg(unix)]
 async fn terminate_pid(pid: u32) {
-    let _ = tokio::process::Command::new("kill")
-        .args(["-15", &pid.to_string()])
-        .status()
-        .await;
-    sleep(Duration::from_millis(500)).await;
-    let _ = tokio::process::Command::new("kill")
-        .args(["-9", &pid.to_string()])
-        .status()
-        .await;
-}
-
-#[cfg(windows)]
-async fn terminate_pid(pid: u32) {
-    let _ = tokio::process::Command::new("taskkill")
-        .args(["/PID", &pid.to_string(), "/F"])
-        .status()
-        .await;
+    crate::platform::kill_process_tree_async(pid).await;
 }
 
 /// Verify the server's configured TCP port is free; if another program holds it, switch to an available port.

@@ -73,13 +73,17 @@ pub async fn horizon_env(client: &reqwest::Client, account: &crate::models::Acco
     if std::fs::create_dir_all(&dir).is_err() {
         return Vec::new();
     }
-    let name = account.username.to_ascii_lowercase();
+    let safe_name = crate::platform::sanitize_filename(
+        &account.username.to_ascii_lowercase(),
+        "player",
+        32,
+    );
     let mut env = Vec::new();
     if let Some(skin) = account.skin_url.as_deref()
         && let Ok(png) = load_png(client, skin).await
     {
-        let path = dir.join(format!("{name}.png"));
-        if std::fs::write(&path, png).is_ok() {
+        let path = dir.join(format!("{safe_name}.png"));
+        if crate::platform::atomic_write(&path, &png).is_ok() {
             env.push(("HORIZON_OFFLINE_SKIN", path.to_string_lossy().into_owned()));
             let model = if account.skin_slim { "slim" } else { "classic" };
             env.push(("HORIZON_OFFLINE_SKIN_MODEL", model.to_string()));
@@ -88,8 +92,8 @@ pub async fn horizon_env(client: &reqwest::Client, account: &crate::models::Acco
     if let Some(cape) = account.cape_data.as_deref()
         && let Ok(png) = load_png(client, cape).await
     {
-        let path = dir.join(format!("{name}.cape.png"));
-        if std::fs::write(&path, png).is_ok() {
+        let path = dir.join(format!("{safe_name}.cape.png"));
+        if crate::platform::atomic_write(&path, &png).is_ok() {
             env.push(("HORIZON_OFFLINE_CAPE", path.to_string_lossy().into_owned()));
         }
     }
@@ -109,14 +113,11 @@ pub async fn prefetched_metadata(client: &reqwest::Client) -> Option<String> {
         return Some(base64::engine::general_purpose::STANDARD.encode(bytes));
     }
 
-    if let Ok(resp) = client.get(SKIN_SERVER).timeout(Duration::from_secs(6)).send().await
+    if let Ok(resp) = client.get(SKIN_SERVER).timeout(Duration::from_secs(4)).send().await
         && let Ok(ok) = resp.error_for_status()
         && let Ok(bytes) = ok.bytes().await
     {
-        if let Some(parent) = cache.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let _ = fs::write(&cache, &bytes);
+        let _ = crate::platform::atomic_write(&cache, &bytes);
         return Some(base64::engine::general_purpose::STANDARD.encode(bytes));
     }
 
@@ -143,11 +144,8 @@ fn should_skip_upload(path: &Path, key: &str, signature: &str) -> bool {
 fn record_upload(path: &Path, key: String, signature: String) {
     let mut map = read_upload_cache(path);
     map.insert(key, signature);
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(&map) {
-        let _ = fs::write(path, json);
+    if let Ok(json) = serde_json::to_vec_pretty(&map) {
+        let _ = crate::platform::atomic_write(path, &json);
     }
 }
 
@@ -208,25 +206,26 @@ pub fn deploy(game_dir: &Path, skin: Option<&str>, cape: Option<&str>) -> Result
     let skin_enabled = place(skin, &skins.join("skin.png"))?;
     let cape_enabled = place(cape, &capes.join("cape.png"))?;
 
-    let text = serde_json::to_string_pretty(&json!({
+    let text = serde_json::to_vec_pretty(&json!({
         "skinFile": "skin.png",
         "capeFile": "cape.png",
         "skinEnabled": skin_enabled,
         "capeEnabled": cape_enabled,
     }))
     .map_err(|e| e.to_string())?;
-    fs::write(config.join("death-client.json"), text).map_err(|e| e.to_string())
+    crate::platform::atomic_write(&config.join("death-client.json"), &text)
 }
 
 /// Writes `data` to `path` when there is one; otherwise removes any old copy. Returns whether it's in use.
 fn place(data: Option<&str>, path: &Path) -> Result<bool, String> {
     match data {
         Some(d) => {
-            fs::write(path, decode_png(d)?).map_err(|e| e.to_string())?;
+            let bytes = decode_png(d)?;
+            crate::platform::atomic_write(path, &bytes)?;
             Ok(true)
         }
         None => {
-            let _ = fs::remove_file(path);
+            let _ = crate::platform::remove_file_retry(path);
             Ok(false)
         }
     }

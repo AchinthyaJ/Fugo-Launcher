@@ -33,21 +33,13 @@ pub fn get_running_instances() -> Vec<String> {
 }
 
 pub fn kill_instance(instance_id: &str) -> Result<(), String> {
-    let map = get_running_map();
-    let mut lock = map.lock().unwrap();
-    if let Some(pid) = lock.remove(instance_id) {
-        #[cfg(unix)]
-        {
-            let _ = Command::new("kill")
-                .args(["-15", &pid.to_string()])
-                .output();
-        }
-        #[cfg(windows)]
-        {
-            let _ = Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/F"])
-                .output();
-        }
+    let pid = {
+        let map = get_running_map();
+        let mut lock = map.lock().unwrap_or_else(|e| e.into_inner());
+        lock.remove(instance_id)
+    };
+    if let Some(pid) = pid {
+        crate::platform::kill_process_tree(pid);
         Ok(())
     } else {
         Err(format!("Instance {instance_id} is not running"))
@@ -124,16 +116,25 @@ pub(crate) fn register_running(instance_id: &str, pid: u32) {
         .insert(instance_id.to_string(), pid);
 }
 
-pub(crate) fn spawn_log_streamers(app: AppHandle, instance_id: String, mut child: Child) {
+pub(crate) fn spawn_log_streamers(
+    app: AppHandle,
+    instance_id: String,
+    mut child: Child,
+    tracker: Option<Arc<crate::diagnostics::LaunchTracker>>,
+) {
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
     let app_out = app.clone();
     let id_out = instance_id.clone();
+    let tracker_out = tracker.clone();
     if let Some(out) = stdout {
         thread::spawn(move || {
             let reader = BufReader::new(out);
             for line in reader.lines().map_while(Result::ok) {
+                if let Some(ref t) = tracker_out {
+                    t.observe_log_line(&line, &app_out);
+                }
                 emit_log(&app_out, &id_out, line, "info");
             }
         });
@@ -141,10 +142,14 @@ pub(crate) fn spawn_log_streamers(app: AppHandle, instance_id: String, mut child
 
     let app_err = app.clone();
     let id_err = instance_id.clone();
+    let tracker_err = tracker;
     if let Some(err) = stderr {
         thread::spawn(move || {
             let reader = BufReader::new(err);
             for line in reader.lines().map_while(Result::ok) {
+                if let Some(ref t) = tracker_err {
+                    t.observe_log_line(&line, &app_err);
+                }
                 emit_log(&app_err, &id_err, line, "error");
             }
         });
@@ -155,7 +160,7 @@ pub(crate) fn spawn_log_streamers(app: AppHandle, instance_id: String, mut child
     thread::spawn(move || {
         let status = child.wait();
         let map = get_running_map();
-        map.lock().unwrap().remove(&id_exit);
+        map.lock().unwrap_or_else(|e| e.into_inner()).remove(&id_exit);
         match status {
             Ok(code) => {
                 emit_log(
@@ -194,16 +199,34 @@ pub fn build_horizon_engine(app: AppHandle) -> Result<(), String> {
             .args(["build", "--profile", "fast", "-p", "horizon-client"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        crate::platform::no_window(&mut cmd);
 
         if let Ok(mut child) = cmd.spawn() {
+            // Drain stdout concurrently with stderr to prevent pipe deadlocks.
+            let stdout_handle = child.stdout.take().map(|out| {
+                let app_out = app.clone();
+                thread::spawn(move || {
+                    for line in BufReader::new(out).lines().map_while(Result::ok) {
+                        let _ = app_out.emit("build-status", &line);
+                    }
+                })
+            });
             if let Some(stderr) = child.stderr.take() {
-                let reader = BufReader::new(stderr);
-                for line in reader.lines().map_while(Result::ok) {
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                     let _ = app.emit("build-status", &line);
                 }
             }
-            let _ = child.wait();
-            let _ = app.emit("build-status", "BUILD_COMPLETE");
+            if let Some(h) = stdout_handle {
+                let _ = h.join();
+            }
+            match child.wait() {
+                Ok(status) if status.success() => {
+                    let _ = app.emit("build-status", "BUILD_COMPLETE");
+                }
+                _ => {
+                    let _ = app.emit("build-status", "BUILD_FAILED");
+                }
+            }
         } else {
             let _ = app.emit("build-status", "BUILD_FAILED");
         }

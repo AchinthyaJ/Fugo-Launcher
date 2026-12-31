@@ -52,22 +52,30 @@ pub fn runtimes_dir() -> PathBuf {
     data_root().join("runtimes")
 }
 
-/// Instance folders may be written as `~/...`.
+/// Instance folders may be written as `~/...` or `~\...` (Windows).
 pub fn expand_home(path: &str) -> PathBuf {
-    match path.strip_prefix("~/") {
+    let rest = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\"));
+    match rest {
         Some(rest) => dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(rest),
         None => PathBuf::from(path),
     }
 }
 
-/// Without a connection the launch must fall back to what is installed, so a server that never
-/// answers is given up on after this long. Downloads themselves are not cut short.
+/// Shared pooled HTTP client so TLS sessions and connections are reused across launches and
+/// requests. Without a connection, a server that never answers is given up on after 12 seconds.
 pub fn http() -> reqwest::Client {
-    reqwest::Client::builder()
-        .user_agent("fugo-launcher")
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .build()
-        .expect("HTTP client")
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .user_agent(concat!("fugo-launcher/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(std::time::Duration::from_secs(12))
+                .pool_max_idle_per_host(8)
+                .tcp_nodelay(true)
+                .build()
+                .expect("HTTP client")
+        })
+        .clone()
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -108,10 +116,7 @@ async fn manifest(client: &reqwest::Client) -> Result<Manifest, String> {
     .await;
     match fetched {
         Ok(bytes) => {
-            if let Some(dir) = cache.parent() {
-                let _ = tokio::fs::create_dir_all(dir).await;
-            }
-            let _ = tokio::fs::write(&cache, &bytes).await;
+            let _ = crate::platform::atomic_write_async(cache, bytes.to_vec()).await;
             serde_json::from_slice(&bytes).map_err(err)
         }
         Err(network) => match tokio::fs::read(&cache).await {
@@ -143,10 +148,7 @@ pub async fn version_json(client: &reqwest::Client, id: &str) -> Result<Value, S
         .bytes()
         .await
         .map_err(err)?;
-    if let Some(dir) = path.parent() {
-        tokio::fs::create_dir_all(dir).await.map_err(err)?;
-    }
-    tokio::fs::write(&path, &bytes).await.map_err(err)?;
+    crate::platform::atomic_write_async(path, bytes.to_vec()).await?;
     serde_json::from_slice(&bytes).map_err(err)
 }
 

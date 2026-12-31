@@ -76,6 +76,9 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
+      - name: TypeScript type check
+        run: pnpm exec tsc --noEmit
+
       - name: Build the front end (Tauri embeds dist/ at compile time)
         run: pnpm run build
 

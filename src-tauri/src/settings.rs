@@ -65,6 +65,6 @@ pub fn load_settings() -> LauncherSettings {
 
 pub fn save_settings(settings: &LauncherSettings) -> Result<(), String> {
     let settings_file = get_app_dir().join("settings.json");
-    let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    fs::write(settings_file, json).map_err(|e| e.to_string())
+    let json = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
+    crate::platform::atomic_write(&settings_file, &json)
 }

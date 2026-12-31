@@ -97,11 +97,17 @@ pub async fn ensure_installed(
     loader: &str,
     mc_version: &str,
     requested: Option<&str>,
+    custom_java: Option<&str>,
     progress: &install::Progress,
 ) -> Result<String, String> {
-    match install_build(client, loader, mc_version, requested, progress).await {
+    let requested_trimmed = requested.map(str::trim).filter(|v| !v.is_empty());
+    // Cache-first check: skip Maven network lookup when an installed build is already complete.
+    if let Some(id) = installed_build(loader, mc_version, requested_trimmed) {
+        return Ok(id);
+    }
+    match install_build(client, loader, mc_version, requested_trimmed, custom_java, progress).await {
         Ok(id) => Ok(id),
-        Err(network_error) => installed_build(loader, mc_version, requested).ok_or(network_error),
+        Err(network_error) => installed_build(loader, mc_version, requested_trimmed).ok_or(network_error),
     }
 }
 
@@ -136,6 +142,7 @@ async fn install_build(
     loader: &str,
     mc_version: &str,
     requested: Option<&str>,
+    custom_java: Option<&str>,
     progress: &install::Progress,
 ) -> Result<String, String> {
     let build = match requested.map(str::trim).filter(|v| !v.is_empty()) {
@@ -184,8 +191,8 @@ async fn install_build(
         .await
         .map_err(super::err)?;
     let merged = loader::merge(&parent, &version_doc);
-    let text = serde_json::to_string_pretty(&merged).map_err(super::err)?;
-    tokio::fs::write(dir.join(format!("{id}.json")), text).await.map_err(super::err)?;
+    let text = serde_json::to_vec_pretty(&merged).map_err(super::err)?;
+    crate::platform::atomic_write_async(dir.join(format!("{id}.json")), text).await?;
 
     // Libraries the installer ships itself (an empty URL) come out of its `maven/` folder.
     for lib in version_doc.get("libraries").and_then(Value::as_array).into_iter().flatten() {
@@ -203,10 +210,10 @@ async fn install_build(
         .pointer("/javaVersion/majorVersion")
         .and_then(Value::as_u64)
         .unwrap_or(8) as u32;
-    run_processors(client, &installer, &profile, loader, mc_version, java_major, progress).await?;
+    run_processors(client, &installer, &profile, loader, mc_version, java_major, custom_java, progress).await?;
 
     install::install(client, &id, &mc_root(), progress).await?;
-    tokio::fs::write(dir.join(DONE_MARKER), b"").await.map_err(super::err)?;
+    crate::platform::atomic_write_async(dir.join(DONE_MARKER), Vec::new()).await?;
     Ok(id)
 }
 
@@ -303,6 +310,7 @@ async fn run_processors(
     loader: &str,
     mc_version: &str,
     java_major: u32,
+    custom_java: Option<&str>,
     progress: &install::Progress,
 ) -> Result<(), String> {
     let work = installer.with_extension("work");
@@ -343,9 +351,22 @@ async fn run_processors(
     lib_jobs.sort();
     lib_jobs.dedup();
     progress("Downloading processor libraries", 0, lib_jobs.len());
-    for (path, url) in &lib_jobs {
-        // A processor output can be listed here too; a missing one is fine until it is made.
-        let _ = ensure_library(client, installer, path, url.as_deref(), loader).await;
+    {
+        use futures_util::{StreamExt, stream};
+        let concurrency = crate::platform::adaptive_download_concurrency();
+        let installer_clone = installer.to_path_buf();
+        let loader_owned = loader.to_string();
+        let mut jobs = stream::iter(lib_jobs.into_iter().map(|(path, url)| {
+            let client = client.clone();
+            let installer = installer_clone.clone();
+            let loader = loader_owned.clone();
+            async move {
+                // A processor output can be listed here too; a missing one is fine until it is made.
+                let _ = ensure_library(&client, &installer, &path, url.as_deref(), &loader).await;
+            }
+        }))
+        .buffer_unordered(concurrency);
+        while jobs.next().await.is_some() {}
     }
 
     // Placeholder values for the client side.
@@ -369,7 +390,7 @@ async fn run_processors(
         vars.insert(key.clone(), resolved);
     }
 
-    let java_bin = java::ensure_java(client, java_major, None, &noop_progress).await?;
+    let java_bin = java::ensure_java(client, java_major, custom_java, &noop_progress).await?;
     let total = processors.len();
     for (index, p) in processors.iter().enumerate() {
         progress("Processing", index, total);
@@ -413,13 +434,14 @@ async fn run_processors(
             .join(classpath_separator());
         let java_bin = java_bin.clone();
         let output = tokio::task::spawn_blocking(move || {
-            Command::new(java_bin)
-                .arg("-cp")
+            let mut cmd = Command::new(java_bin);
+            cmd.arg("-cp")
                 .arg(cp)
                 .arg(main)
                 .args(args)
-                .current_dir(mc_root())
-                .output()
+                .current_dir(mc_root());
+            crate::platform::no_window(&mut cmd);
+            cmd.output()
         })
         .await
         .map_err(super::err)?
@@ -472,8 +494,19 @@ fn main_class(jar: &Path) -> Result<String, String> {
         .map_err(|_| format!("{} has no manifest", jar.display()))?
         .read_to_string(&mut manifest)
         .map_err(super::err)?;
-    manifest
-        .lines()
+    // Unfold JAR manifest continuation lines (lines starting with a single space).
+    let mut unfolded = Vec::<String>::new();
+    for line in manifest.lines() {
+        if let Some(cont) = line.strip_prefix(' ')
+            && let Some(last) = unfolded.last_mut()
+        {
+            last.push_str(cont);
+        } else {
+            unfolded.push(line.to_string());
+        }
+    }
+    unfolded
+        .iter()
         .find_map(|l| l.strip_prefix("Main-Class:"))
         .map(|m| m.trim().to_string())
         .ok_or_else(|| format!("{} has no Main-Class", jar.display()))
@@ -532,7 +565,7 @@ mod install_test {
     async fn installs_forge_1_21_1() {
         let client = crate::mc::http();
         let progress = |stage: &str, done: usize, total: usize| println!("{stage} {done}/{total}");
-        let id = super::ensure_installed(&client, "forge", "1.21.1", Some("52.0.28"), &progress)
+        let id = super::ensure_installed(&client, "forge", "1.21.1", Some("52.0.28"), None, &progress)
             .await
             .expect("forge install");
         println!("installed {id}");

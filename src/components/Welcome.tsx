@@ -1,9 +1,31 @@
-import { useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, BadgeCheck, Check, Cpu, Gamepad2, Layers, Minus, Sparkles, UserRound, X } from "lucide-react";
+import { Suspense, lazy, useMemo, useState } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { ArrowLeft, ArrowRight, BadgeCheck, Check, Cpu, FolderOpen, Gamepad2, Layers, Minus, Search, Sparkles, UserRound, X } from "lucide-react";
 import ArtworkBackground from "./ArtworkBackground";
+import { MAX_CUSTOM_BYTES } from "../customize";
 
-/** The skins a new offline account can start with. Each has a full-body render in /resources. */
-export const STARTER_SKINS = ["Steve", "Alex", "Efe", "Noor", "Sunny", "Ari", "Kai", "Makena"];
+const SkinModel3D = lazy(() => import("./SkinModel3D"));
+
+/** Built-in default skins rendered from /resources/<name>_classic.png. */
+export const STARTER_SKINS = ["Steve", "Alex", "Efe", "Noor", "Sunny", "Ari", "Kai", "Makena", "Zuri"];
+
+/** Popular player names players can load with one click during setup (fetched only when clicked). */
+const COMMUNITY_PRESETS = ["Dream", "Technoblade", "Notch", "jeb_", "Grian", "Skeppy"];
+
+interface LookupResult {
+  name: string;
+  uuid: string;
+  skin_url: string | null;
+  cape_url: string | null;
+  slim: boolean;
+}
+
+export interface ChosenSetupSkin {
+  preset: string;
+  skinUrl: string | null;
+  slim: boolean;
+  label: string;
+}
 
 /** Minecraft's rule for an offline name: 3 to 16 letters, digits or underscores. */
 export function nameProblem(name: string): string | null {
@@ -12,6 +34,15 @@ export function nameProblem(name: string): string | null {
   if (name.length > 16) return "At most 16 characters.";
   if (!/^[A-Za-z0-9_]+$/.test(name)) return "Letters, digits and underscores only.";
   return null;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Could not read that file."));
+    reader.readAsDataURL(file);
+  });
 }
 
 const FEATURES = [
@@ -26,7 +57,7 @@ const CONFETTI_COLORS = ["#E86A17", "#F5B041", "#7DD3FC", "#A78BFA", "#F472B6", 
 type Step = 0 | 1 | 2 | 3;
 
 interface WelcomeProps {
-  onCreate: (username: string, skin: string) => Promise<void>;
+  onCreate: (username: string, skin: string, skinUrl?: string | null, slim?: boolean) => Promise<void>;
   onMicrosoft: () => void;
   onMinimize: () => void;
   onClose: () => void;
@@ -36,7 +67,15 @@ interface WelcomeProps {
 export default function Welcome({ onCreate, onMicrosoft, onMinimize, onClose }: WelcomeProps) {
   const [step, setStep] = useState<Step>(0);
   const [name, setName] = useState("");
-  const [skin, setSkin] = useState(STARTER_SKINS[0]);
+  const [skin, setSkin] = useState<ChosenSetupSkin>({
+    preset: STARTER_SKINS[0],
+    skinUrl: null,
+    slim: false,
+    label: STARTER_SKINS[0],
+  });
+  const [skinQuery, setSkinQuery] = useState("");
+  const [skinBusy, setSkinBusy] = useState(false);
+  const [skinError, setSkinError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,12 +97,60 @@ export default function Welcome({ onCreate, onMicrosoft, onMinimize, onClose }: 
     []
   );
 
+  const lookupSkin = async (targetName: string) => {
+    const cleaned = targetName.trim();
+    if (!cleaned || skinBusy) return;
+    setSkinError(null);
+    if (!isTauri()) {
+      setSkinError("Player skin lookup works in the launcher app.");
+      return;
+    }
+    setSkinBusy(true);
+    try {
+      const found = await invoke<LookupResult>("lookup_player", { username: cleaned });
+      if (!found.skin_url) {
+        setSkinError(`No skin found for ${cleaned}.`);
+        return;
+      }
+      setSkin({
+        preset: "Steve",
+        skinUrl: found.skin_url,
+        slim: Boolean(found.slim),
+        label: found.name || cleaned,
+      });
+    } catch (e) {
+      setSkinError(String(e));
+    } finally {
+      setSkinBusy(false);
+    }
+  };
+
+  const importSkinFile = async (file: File | undefined) => {
+    setSkinError(null);
+    if (!file) return;
+    if (!file.type.startsWith("image/png")) {
+      setSkinError("Pick a PNG skin file.");
+      return;
+    }
+    if (file.size > MAX_CUSTOM_BYTES) {
+      setSkinError("Pick an image under 2 MB.");
+      return;
+    }
+    try {
+      const url = await readFileAsDataUrl(file);
+      const label = file.name.replace(/\.[^.]+$/, "") || "Custom skin";
+      setSkin({ preset: "Steve", skinUrl: url, slim: false, label });
+    } catch (e) {
+      setSkinError(String(e));
+    }
+  };
+
   const finish = async () => {
     if (!valid || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await onCreate(trimmed, skin);
+      await onCreate(trimmed, skin.preset, skin.skinUrl, skin.slim);
       // On success the launcher swaps this screen for the main one; nothing more to do here.
     } catch (e) {
       setError(String(e));
@@ -73,6 +160,32 @@ export default function Welcome({ onCreate, onMicrosoft, onMinimize, onClose }: 
 
   const nameNext = () => {
     if (valid) setStep(3);
+  };
+
+  const renderSkinPreview = (className: string) => {
+    if (skin.skinUrl) {
+      return (
+        <Suspense
+          fallback={
+            <img
+              src={`/resources/${skin.preset}_classic.png`}
+              alt={`${skin.label} skin`}
+              className={className}
+            />
+          }
+        >
+          <SkinModel3D src={skin.skinUrl} className="relative h-full w-full" />
+        </Suspense>
+      );
+    }
+    return (
+      <img
+        key={skin.preset}
+        src={`/resources/${skin.preset}_classic.png`}
+        alt={`${skin.preset} skin`}
+        className={className}
+      />
+    );
   };
 
   return (
@@ -195,23 +308,32 @@ export default function Welcome({ onCreate, onMicrosoft, onMinimize, onClose }: 
         )}
 
         {step === 2 && (
-          <section key="name" className="fugo-rise grid w-full max-w-4xl items-center gap-10 md:grid-cols-[1fr_1.1fr]">
-            <div className="relative mx-auto flex h-80 w-56 items-center justify-center">
-              <div className="fugo-halo absolute inset-6 rounded-full bg-[#7DD3FC]/25 blur-3xl" />
-              <img
-                key={skin}
-                src={`/resources/${skin}_classic.png`}
-                alt={`${skin} skin`}
-                className="fugo-float relative h-full w-auto drop-shadow-[0_18px_30px_rgba(0,0,0,0.5)]"
-              />
+          <section key="name" className="fugo-rise grid w-full max-w-4xl items-center gap-10 md:grid-cols-[1fr_1.15fr]">
+            <div className="flex flex-col items-center gap-3">
+              <div className="relative mx-auto flex h-80 w-56 items-center justify-center">
+                <div className="fugo-halo absolute inset-6 rounded-full bg-[#7DD3FC]/25 blur-3xl" />
+                {renderSkinPreview("fugo-float relative h-full w-auto drop-shadow-[0_18px_30px_rgba(0,0,0,0.5)]")}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[12px] font-semibold text-white/80">{skin.label}</span>
+                {skin.skinUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setSkin((prev) => ({ ...prev, slim: !prev.slim }))}
+                    className="rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white/85 hover:bg-white/20 cursor-pointer"
+                  >
+                    {skin.slim ? "Slim arms" : "Classic arms"}
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-col">
               <p className="text-[11px] font-bold uppercase tracking-[0.3em] text-[#F5B041]">Offline account</p>
               <h1 className="mt-2 text-4xl font-black tracking-tight">Who's playing?</h1>
-              <p className="mt-2 text-[14px] text-[#B8BFCF]">Pick a name and a look. You can change both any time.</p>
+              <p className="mt-2 text-[14px] text-[#B8BFCF]">Pick a name and any skin — built-in, online player, or your own PNG.</p>
 
-              <label className="mt-7 block">
+              <label className="mt-6 block">
                 <span className="text-[12px] font-semibold text-white/80">Player name</span>
                 <input
                   autoFocus
@@ -229,20 +351,91 @@ export default function Welcome({ onCreate, onMicrosoft, onMinimize, onClose }: 
                 </span>
               </label>
 
+              {/* Find any player skin or import a custom PNG */}
+              <div className="mt-3 space-y-2">
+                <span className="text-[12px] font-semibold text-white/80">Custom or player skin</span>
+                <div className="flex items-center gap-2">
+                  <div className="glass flex flex-1 items-center gap-2 rounded-xl px-3 h-10">
+                    <Search className="h-3.5 w-3.5 text-white/50 shrink-0" />
+                    <input
+                      type="text"
+                      value={skinQuery}
+                      maxLength={16}
+                      onChange={(e) => setSkinQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          lookupSkin(skinQuery);
+                        }
+                      }}
+                      placeholder="Look up username (e.g. Dream)"
+                      className="flex-1 min-w-0 bg-transparent text-[13px] text-white placeholder-white/35 outline-none select-text"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={skinBusy || !skinQuery.trim()}
+                    onClick={() => lookupSkin(skinQuery)}
+                    className="h-10 rounded-xl bg-white/15 px-3.5 text-[12px] font-bold text-white transition-colors hover:bg-white/25 disabled:opacity-40 cursor-pointer"
+                  >
+                    {skinBusy ? "Finding…" : "Find"}
+                  </button>
+                  <label className="flex h-10 items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3 text-[12px] font-bold text-white transition-colors hover:bg-white/15 cursor-pointer shrink-0">
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>Import</span>
+                    <input
+                      type="file"
+                      accept="image/png"
+                      className="sr-only"
+                      onChange={(e) => {
+                        importSkinFile(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {/* One-click popular player presets */}
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {COMMUNITY_PRESETS.map((preset) => {
+                    const active = skin.skinUrl && skin.label.toLowerCase() === preset.toLowerCase();
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        disabled={skinBusy}
+                        onClick={() => lookupSkin(preset)}
+                        className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
+                          active
+                            ? "bg-[#F5B041]/25 text-[#F5B041] ring-1 ring-[#F5B041]/60"
+                            : "bg-white/[0.07] text-white/75 hover:bg-white/15 hover:text-white"
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
+                {skinError && <p className="text-[11px] text-[#FCA5A5]">{skinError}</p>}
+              </div>
+
               <div className="mt-4">
-                <span className="text-[12px] font-semibold text-white/80">Starter skin</span>
-                <div className="mt-2 grid grid-cols-4 gap-2.5 sm:grid-cols-8 md:grid-cols-4">
+                <span className="text-[12px] font-semibold text-white/80">Default skins</span>
+                <div className="mt-2 grid grid-cols-5 gap-2 sm:grid-cols-9 md:grid-cols-5">
                   {STARTER_SKINS.map((s) => {
-                    const chosen = s === skin;
+                    const chosen = !skin.skinUrl && s === skin.preset;
                     return (
                       <button
                         key={s}
                         type="button"
-                        onClick={() => setSkin(s)}
+                        onClick={() => {
+                          setSkinError(null);
+                          setSkin({ preset: s, skinUrl: null, slim: false, label: s });
+                        }}
                         aria-pressed={chosen}
                         aria-label={s}
                         title={s}
-                        className={`relative aspect-square rounded-xl p-1.5 transition-all duration-200 ${
+                        className={`relative aspect-square rounded-xl p-1.5 transition-all duration-200 cursor-pointer ${
                           chosen ? "bg-white/15 ring-2 ring-[#F5B041] scale-105" : "glass hover:bg-white/10 hover:scale-105"
                         }`}
                       >
@@ -253,7 +446,7 @@ export default function Welcome({ onCreate, onMicrosoft, onMinimize, onClose }: 
                 </div>
               </div>
 
-              <div className="mt-8 flex items-center justify-between">
+              <div className="mt-7 flex items-center justify-between">
                 <button
                   type="button"
                   onClick={() => setStep(1)}
@@ -295,18 +488,14 @@ export default function Welcome({ onCreate, onMicrosoft, onMinimize, onClose }: 
 
             <div className="relative flex h-72 w-44 items-center justify-center">
               <div className="fugo-halo absolute inset-6 rounded-full bg-[#F5B041]/30 blur-3xl" />
-              <img
-                src={`/resources/${skin}_classic.png`}
-                alt={`${skin} skin`}
-                className="fugo-float relative h-full w-auto drop-shadow-[0_18px_30px_rgba(0,0,0,0.5)]"
-              />
+              {renderSkinPreview("fugo-float relative h-full w-auto drop-shadow-[0_18px_30px_rgba(0,0,0,0.5)]")}
             </div>
             <span className="mt-4 flex h-9 w-9 items-center justify-center rounded-full bg-[#34D399]/20 text-[#34D399]">
               <Check className="h-5 w-5" />
             </span>
             <h1 className="mt-4 text-4xl font-black tracking-tight">Welcome, {trimmed}!</h1>
             <p className="mt-3 max-w-md text-[14px] leading-relaxed text-[#B8BFCF]">
-              Your account is ready. Create an instance next, or add more accounts and skins from the top bar later.
+              Your account is ready with <span className="font-semibold text-white">{skin.label}</span>. Create an instance next, or change skins any time from Customize.
             </p>
 
             {error && (

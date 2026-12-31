@@ -1,9 +1,11 @@
 pub mod accounts;
+pub mod diagnostics;
 pub mod instance_manager;
 pub mod launcher_engine;
 pub mod mc;
 pub mod models;
 pub mod modrinth;
+pub mod platform;
 pub mod players;
 pub mod servers;
 pub mod settings;
@@ -13,8 +15,10 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Window};
 
 #[tauri::command]
-fn get_instances() -> Vec<Instance> {
-    instance_manager::load_instances()
+async fn get_instances() -> Vec<Instance> {
+    tokio::task::spawn_blocking(instance_manager::load_instances)
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -478,7 +482,7 @@ fn kill_instance(instance_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_running_instances() -> Vec<String> {
+async fn get_running_instances() -> Vec<String> {
     launcher_engine::get_running_instances()
 }
 
@@ -554,8 +558,10 @@ fn set_active_cape(cape: Option<String>, cape_data: Option<String>) -> Result<()
 }
 
 #[tauri::command]
-fn get_accounts() -> Vec<Account> {
-    accounts::load_accounts()
+async fn get_accounts() -> Vec<Account> {
+    tokio::task::spawn_blocking(accounts::load_accounts)
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -593,8 +599,10 @@ fn microsoft_cancel_login() {
 }
 
 #[tauri::command]
-fn get_settings() -> LauncherSettings {
-    settings::load_settings()
+async fn get_settings() -> LauncherSettings {
+    tokio::task::spawn_blocking(settings::load_settings)
+        .await
+        .unwrap_or_else(|_| settings::load_settings())
 }
 
 #[tauri::command]
@@ -603,20 +611,40 @@ fn save_settings(settings: LauncherSettings) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_system_info() -> SystemInfo {
-    let s = settings::load_settings();
-    let bin_path = PathBuf::from(&s.horizon_binary_path);
-    let res_path = PathBuf::from(&s.horizon_resources_path);
+async fn get_system_info() -> SystemInfo {
+    tokio::task::spawn_blocking(|| {
+        let s = settings::load_settings();
+        let bin_path = PathBuf::from(&s.horizon_binary_path);
+        let res_path = PathBuf::from(&s.horizon_resources_path);
 
-    SystemInfo {
+        SystemInfo {
+            os: std::env::consts::OS.to_string(),
+            total_memory_mb: platform::total_system_memory_mb().unwrap_or(0),
+            has_nvidia_gpu: platform::has_nvidia_gpu(),
+            horizon_ready: bin_path.exists() && res_path.exists(),
+            horizon_binary_exists: bin_path.exists(),
+            horizon_resources_exist: res_path.exists(),
+            java_versions: mc::java::list_installed_javas(),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| SystemInfo {
         os: std::env::consts::OS.to_string(),
-        total_memory_mb: 16384,
-        has_nvidia_gpu: std::path::Path::new("/proc/driver/nvidia").exists(),
-        horizon_ready: bin_path.exists() && res_path.exists(),
-        horizon_binary_exists: bin_path.exists(),
-        horizon_resources_exist: res_path.exists(),
-        java_versions: vec!["Java 21 (OpenJDK)".to_string(), "Java 17 (OpenJDK)".to_string()],
-    }
+        total_memory_mb: 0,
+        has_nvidia_gpu: false,
+        horizon_ready: false,
+        horizon_binary_exists: false,
+        horizon_resources_exist: false,
+        java_versions: Vec::new(),
+    })
+}
+
+#[tauri::command]
+async fn get_last_launch_diagnostics() -> Option<diagnostics::LaunchTrace> {
+    tokio::task::spawn_blocking(diagnostics::load_last_launch)
+        .await
+        .ok()
+        .flatten()
 }
 
 #[tauri::command]
@@ -645,6 +673,7 @@ fn window_close(window: Window) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    diagnostics::mark_backend_start();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -654,6 +683,7 @@ pub fn run() {
             }
             mc::horizon::spawn_updater(app.handle().clone());
             servers::backends::spawn_auto_start_servers(app.handle().clone());
+            diagnostics::mark_backend_ready();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -750,6 +780,7 @@ pub fn run() {
             get_settings,
             save_settings,
             get_system_info,
+            get_last_launch_diagnostics,
             build_horizon,
             mc::list_game_versions,
             window_minimize,

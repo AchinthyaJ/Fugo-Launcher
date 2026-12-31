@@ -1,12 +1,18 @@
 //! Builds the Java command that starts a version: JVM arguments, main class and game arguments,
 //! from the version file (modern `arguments`, or the older `minecraftArguments` string).
+//!
+//! Handles Windows command-line length limits via Java `@argfile` (Java 9+), deduplicates
+//! repeated classpath entries and boolean GC flags, and suppresses console window creation.
 
 use super::install::{Installed, rules_allow};
 use super::{libraries_dir, path_string};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Command;
+
+/// Safe threshold below Win32's 32,767-character `CreateProcessW` command-line limit.
+const WINDOWS_ARGFILE_THRESHOLD: usize = 24_000;
 
 pub struct LaunchSpec<'a> {
     pub java: PathBuf,
@@ -55,13 +61,42 @@ fn collect(list: &[Value], vars: &HashMap<&str, String>) -> Vec<String> {
     out
 }
 
+/// Deduplicates repeated simple JVM flags while preserving order (e.g. duplicate `-XX:+UseG1GC`).
+fn deduplicate_jvm_flags(args: Vec<String>) -> Vec<String> {
+    let mut seen_bool = HashSet::new();
+    let mut out = Vec::with_capacity(args.len());
+    for arg in args {
+        if (arg.starts_with("-XX:+") || arg.starts_with("-XX:-"))
+            && !seen_bool.insert(arg.clone())
+        {
+            continue;
+        }
+        out.push(arg);
+    }
+    out
+}
+
+fn estimated_cmdline_len(args: &[String]) -> usize {
+    args.iter().map(|a| a.len() + 3).sum()
+}
+
 pub fn build(spec: LaunchSpec<'_>) -> Command {
     let installed = spec.installed;
     let json = &installed.version_json;
     let separator = if cfg!(windows) { ";" } else { ":" };
 
-    let mut classpath: Vec<String> = installed.classpath.iter().map(|p| path_string(p)).collect();
-    classpath.push(path_string(&installed.client_jar));
+    let mut seen_cp = HashSet::new();
+    let mut classpath: Vec<String> = Vec::with_capacity(installed.classpath.len() + 1);
+    for p in &installed.classpath {
+        let s = path_string(p);
+        if seen_cp.insert(s.clone()) {
+            classpath.push(s);
+        }
+    }
+    let client_jar = path_string(&installed.client_jar);
+    if seen_cp.insert(client_jar.clone()) {
+        classpath.push(client_jar);
+    }
     let classpath = classpath.join(separator);
     let natives = path_string(&installed.natives_dir);
     let game_dir = path_string(&spec.game_dir);
@@ -75,7 +110,7 @@ pub fn build(spec: LaunchSpec<'_>) -> Command {
     let vars: HashMap<&str, String> = HashMap::from([
         ("natives_directory", natives.clone()),
         ("launcher_name", "fugo-launcher".to_string()),
-        ("launcher_version", "3.2.0".to_string()),
+        ("launcher_version", env!("CARGO_PKG_VERSION").to_string()),
         ("classpath", classpath.clone()),
         ("classpath_separator", separator.to_string()),
         ("library_directory", path_string(&libraries_dir())),
@@ -101,9 +136,11 @@ pub fn build(spec: LaunchSpec<'_>) -> Command {
         ("quickPlayRealms", String::new()),
     ]);
 
+    let max_mb = spec.memory_max_mb.max(512);
+    let min_mb = spec.memory_min_mb.max(256).min(max_mb);
     let mut jvm: Vec<String> = vec![
-        format!("-Xmx{}M", spec.memory_max_mb.max(512)),
-        format!("-Xms{}M", spec.memory_min_mb.max(256).min(spec.memory_max_mb.max(512))),
+        format!("-Xmx{max_mb}M"),
+        format!("-Xms{min_mb}M"),
     ];
     jvm.extend(spec.extra_jvm.iter().cloned());
 
@@ -120,6 +157,7 @@ pub fn build(spec: LaunchSpec<'_>) -> Command {
         let path = path_string(path);
         jvm.push(fill(argument, &HashMap::from([("path", path)])));
     }
+    let jvm = deduplicate_jvm_flags(jvm);
 
     let main_class = json
         .get("mainClass")
@@ -129,19 +167,66 @@ pub fn build(spec: LaunchSpec<'_>) -> Command {
 
     let game: Vec<String> = match json.pointer("/arguments/game").and_then(Value::as_array) {
         Some(list) => collect(list, &vars),
-        None => json
-            .get("minecraftArguments")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .split_whitespace()
-            .map(|s| fill(s, &vars))
-            .collect(),
+        None => {
+            let raw = json
+                .get("minecraftArguments")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            crate::platform::split_command_args(raw)
+                .into_iter()
+                .map(|s| fill(&s, &vars))
+                .collect()
+        }
     };
 
     let mut cmd = Command::new(&spec.java);
-    cmd.current_dir(&spec.game_dir)
-        .args(&jvm)
-        .arg(main_class)
-        .args(&game);
+    cmd.current_dir(&spec.game_dir);
+    crate::platform::no_window(&mut cmd);
+
+    let use_argfile = cfg!(windows)
+        && installed.java_major >= 9
+        && estimated_cmdline_len(&jvm) + estimated_cmdline_len(&game) + main_class.len()
+            > WINDOWS_ARGFILE_THRESHOLD;
+
+    if use_argfile {
+        let mut all_args = Vec::with_capacity(jvm.len() + 1 + game.len());
+        all_args.extend(jvm.iter().cloned());
+        all_args.push(main_class.clone());
+        all_args.extend(game.iter().cloned());
+        let argfile_path = spec.game_dir.join(".fugo-launch-args.txt");
+        let content = crate::platform::build_java_argfile(&all_args);
+        if crate::platform::atomic_write(&argfile_path, content.as_bytes()).is_ok() {
+            cmd.arg(format!("@{}", argfile_path.display()));
+            return cmd;
+        }
+    }
+
+    cmd.args(&jvm).arg(main_class).args(&game);
     cmd
+}
+
+#[cfg(test)]
+mod tests {
+    use super::deduplicate_jvm_flags;
+
+    #[test]
+    fn deduplicates_repeated_boolean_gc_flags() {
+        let input = vec![
+            "-Xmx2048M".to_string(),
+            "-XX:+UseG1GC".to_string(),
+            "-Dsun.stdout.encoding=UTF-8".to_string(),
+            "-XX:+UseG1GC".to_string(),
+            "-XX:+UnlockExperimentalVMOptions".to_string(),
+            "-XX:+UnlockExperimentalVMOptions".to_string(),
+        ];
+        assert_eq!(
+            deduplicate_jvm_flags(input),
+            vec![
+                "-Xmx2048M",
+                "-XX:+UseG1GC",
+                "-Dsun.stdout.encoding=UTF-8",
+                "-XX:+UnlockExperimentalVMOptions",
+            ]
+        );
+    }
 }

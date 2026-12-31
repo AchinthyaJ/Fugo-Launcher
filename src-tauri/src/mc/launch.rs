@@ -1,10 +1,11 @@
-//! Starts a Java-edition instance: installs its version if needed, finds Java, builds the
-//! command and runs it. The work runs off the UI thread; progress and errors are logged to the
-//! instance's log.
+//! Starts a Java-edition or Horizon Rust Edition instance off the UI thread.
+//! Uses cache-first loader resolution, bounded concurrency, parallelized independent prep steps,
+//! local monotonic launch diagnostics, and clean Windows/Linux process spawning.
 
 use super::args::{LaunchSpec, build};
 use super::horizon::{self, Log};
 use super::{expand_home, forge, http, install, java, loader};
+use crate::diagnostics::LaunchTracker;
 use crate::launcher_engine::{emit_log, register_running, spawn_log_streamers};
 use crate::models::{Account, Instance, LauncherSettings};
 use serde_json::json;
@@ -14,6 +15,7 @@ use std::thread;
 use tauri::{AppHandle, Emitter};
 
 /// Pins EGL (what Minecraft's window uses under Wayland) to the NVIDIA driver; the GLX vars alone do not reach it.
+#[cfg(target_os = "linux")]
 const NVIDIA_EGL_VENDOR: &str = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json";
 
 /// The UUID Minecraft gives an offline player: MD5 of `OfflinePlayer:<name>`, as version 3.
@@ -22,6 +24,20 @@ pub fn offline_uuid(username: &str) -> String {
     bytes[6] = (bytes[6] & 0x0f) | 0x30;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     uuid::Uuid::from_bytes(bytes).to_string()
+}
+
+/// Removes the legacy boilerplate `-Xmx4G` that older Fugo versions wrote into every instance's
+/// `java_args`, so the RAM slider (`memory_max_mb`) actually takes effect on low-RAM machines.
+/// Intentionally customized flags like `-Xmx6G` are preserved.
+pub fn normalize_extra_jvm_args(raw: &str, max_ram_mb: u32) -> Vec<String> {
+    let tokens = crate::platform::split_command_args(raw);
+    let is_legacy_default = tokens.len() == 2
+        && tokens[0] == "-Xmx4G"
+        && tokens[1] == "-XX:+UseG1GC";
+    if is_legacy_default && max_ram_mb != 4096 {
+        return vec!["-XX:+UseG1GC".to_string()];
+    }
+    tokens
 }
 
 /// Starts the instance on its own thread and returns at once.
@@ -39,7 +55,11 @@ pub fn start_with_server(
 ) {
     thread::spawn(move || {
         let id = instance.id.clone();
-        let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        let runtime = match tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+        {
             Ok(runtime) => runtime,
             Err(e) => {
                 emit_log(&app, &id, format!("Could not start the launcher's worker: {e}"), "error");
@@ -62,12 +82,22 @@ async fn run(
     server_addr: Option<&str>,
 ) -> Result<(), String> {
     let id = instance.id.clone();
+    let tracker = LaunchTracker::new(
+        &id,
+        "java",
+        &instance.loader,
+        &instance.game_version,
+        account.is_offline,
+    );
     let game_dir = expand_home(&instance.game_dir);
     tokio::fs::create_dir_all(&game_dir).await.map_err(super::err)?;
     let client = http();
+
     // A Microsoft account's token is renewed before the game starts, when it is nearly spent.
+    let auth_start = tracker.elapsed_ms();
     let renewed = super::microsoft::ensure_fresh(&client, account).await?;
     let account = &renewed;
+    tracker.update(|t| t.auth_refresh_ms = Some(tracker.elapsed_ms().saturating_sub(auth_start)));
 
     // Check if death-profile.json specifies versionId, javaPath, or jvmArguments
     let profile_path = game_dir.join("death-profile.json");
@@ -75,20 +105,26 @@ async fn run(
     let mut custom_java_from_profile = None;
     let mut extra_jvm_from_profile = None;
     if let Ok(data) = tokio::fs::read_to_string(&profile_path).await
-        && let Ok(profile) = serde_json::from_str::<serde_json::Value>(&data) {
-            if let Some(vid) = profile.get("versionId").and_then(|v| v.as_str())
-                && !vid.is_empty() && super::versions_dir().join(vid).exists() {
-                    version = vid.to_string();
-                }
-            if let Some(jp) = profile.get("javaPath").and_then(|v| v.as_str())
-                && !jp.is_empty() && std::path::Path::new(jp).exists() {
-                    custom_java_from_profile = Some(jp.to_string());
-                }
-            if let Some(jvm) = profile.get("jvmArguments").and_then(|v| v.as_str())
-                && !jvm.trim().is_empty() {
-                    extra_jvm_from_profile = Some(jvm.to_string());
-                }
+        && let Ok(profile) = serde_json::from_str::<serde_json::Value>(&data)
+    {
+        if let Some(vid) = profile.get("versionId").and_then(|v| v.as_str())
+            && !vid.is_empty()
+            && super::versions_dir().join(vid).exists()
+        {
+            version = vid.to_string();
         }
+        if let Some(jp) = profile.get("javaPath").and_then(|v| v.as_str())
+            && !jp.is_empty()
+            && std::path::Path::new(jp).exists()
+        {
+            custom_java_from_profile = Some(jp.to_string());
+        }
+        if let Some(jvm) = profile.get("jvmArguments").and_then(|v| v.as_str())
+            && !jvm.trim().is_empty()
+        {
+            extra_jvm_from_profile = Some(jvm.to_string());
+        }
+    }
 
     emit_log(app, &id, format!("Preparing Minecraft {version}..."), "info");
     let progress_app = app.clone();
@@ -99,64 +135,124 @@ async fn run(
             json!({ "instanceId": progress_id, "stage": stage, "done": done, "total": total }),
         );
     };
+
+    let custom_java = custom_java_from_profile
+        .as_deref()
+        .or(settings.custom_java_path.as_deref());
+
+    let loader_start = tracker.elapsed_ms();
     match instance.loader.as_str() {
         loader_name if forge::is_installer_loader(loader_name) => {
-            version = forge::ensure_installed(&client, loader_name, &instance.game_version, instance.loader_version.as_deref(), &progress).await?;
+            version = forge::ensure_installed(
+                &client,
+                loader_name,
+                &instance.game_version,
+                instance.loader_version.as_deref(),
+                custom_java,
+                &progress,
+            )
+            .await?;
         }
         loader_name if loader::is_profile_loader(loader_name) => {
-            version = loader::ensure_profile(&client, loader_name, &instance.game_version, instance.loader_version.as_deref(), &progress).await?;
+            let (resolved, hit) = loader::ensure_profile_cached(
+                &client,
+                loader_name,
+                &instance.game_version,
+                instance.loader_version.as_deref(),
+                &progress,
+            )
+            .await?;
+            version = resolved;
+            tracker.update(|t| t.loader_cache_hit = hit);
         }
         _ => {}
     }
+    tracker.update(|t| t.loader_resolve_ms = Some(tracker.elapsed_ms().saturating_sub(loader_start)));
+
     emit_log(app, &id, format!("Preparing {version}..."), "info");
-
+    let install_start = tracker.elapsed_ms();
     let installed = install::install(&client, &version, &game_dir, &progress).await?;
-    super::appearance::deploy(&game_dir, account.skin_url.as_deref(), account.cape_data.as_deref())?;
+    tracker.update(|t| {
+        t.install_validate_ms = Some(tracker.elapsed_ms().saturating_sub(install_start));
+        t.install_cache_hit = installed.cache_hit;
+        t.natives_cache_hit = installed.natives_cache_hit;
+        t.java_major = Some(installed.java_major);
+    });
 
+    // Run independent post-install tasks concurrently: appearance deployment, Java resolution,
+    // and (for offline accounts) skin/cape sync + authlib-injector fetch.
     let java_log = {
         let app = app.clone();
         let id = id.clone();
         move |stage: &str, _done: usize, _total: usize| emit_log(&app, &id, stage.to_string(), "info")
     };
-    let custom_java = custom_java_from_profile
-        .as_deref()
-        .or(settings.custom_java_path.as_deref());
-    let java_bin = java::ensure_java(&client, installed.java_major, custom_java, &java_log).await?;
+    let java_start = tracker.elapsed_ms();
+    let appearance_start = tracker.elapsed_ms();
 
-    let jvm_str = extra_jvm_from_profile.unwrap_or_else(|| instance.java_args.clone());
-    let mut extra_jvm: Vec<String> = settings
-        .jvm_args
-        .split_whitespace()
-        .chain(jvm_str.split_whitespace())
-        .map(String::from)
-        .collect();
-    // Skins and capes go to the skin service before the game starts; authlib-injector points the game at it.
-    // Preset skins have no image in the launcher, so only a picked skin or a cape is uploaded.
-    // A Microsoft account keeps its skins on Mojang's side, and the skin service would only get in
-    // the way of its sign-in, so none of this runs for one.
-    if account.is_offline {
-        if let Some(skin) = account.skin_url.as_deref() {
-            let model = if account.skin_slim { "slim" } else { "classic" };
-            if let Err(e) = super::appearance::upload_skin(&client, &account.username, skin, model).await {
-                emit_log(app, &id, format!("Could not upload skin: {e}"), "warn");
-            }
+    let java_fut = java::ensure_java_cached(&client, installed.java_major, custom_java, &java_log);
+    let appearance_fut = async {
+        super::appearance::deploy(&game_dir, account.skin_url.as_deref(), account.cape_data.as_deref())?;
+        if !account.is_offline {
+            return Ok::<Vec<String>, String>(Vec::new());
         }
-        if let Some(cape) = account.cape_data.as_deref()
-            && let Err(e) = super::appearance::upload_cape(&client, &account.username, cape).await
-        {
-            emit_log(app, &id, format!("Could not upload cape: {e}"), "warn");
-        }
-        match super::appearance::authlib_injector(&client).await {
-            Ok(jar) => {
-                if let Some(prefetched) = super::appearance::prefetched_metadata(&client).await {
-                    extra_jvm.push(format!("-Dauthlibinjector.yggdrasil.prefetched={prefetched}"));
+        let skin_fut = async {
+            if let Some(skin) = account.skin_url.as_deref() {
+                let model = if account.skin_slim { "slim" } else { "classic" };
+                if let Err(e) = super::appearance::upload_skin(&client, &account.username, skin, model).await {
+                    return Some(format!("Could not upload skin: {e}"));
                 }
-                extra_jvm.push("-Dauthlibinjector.noLogFile=true".to_string());
-                extra_jvm.push(format!("-javaagent:{}={}", jar.display(), super::appearance::SKIN_SERVER));
+            }
+            None
+        };
+        let cape_fut = async {
+            if let Some(cape) = account.cape_data.as_deref()
+                && let Err(e) = super::appearance::upload_cape(&client, &account.username, cape).await
+            {
+                return Some(format!("Could not upload cape: {e}"));
+            }
+            None
+        };
+        let authlib_fut = super::appearance::authlib_injector(&client);
+        let meta_fut = super::appearance::prefetched_metadata(&client);
+
+        let (skin_warn, cape_warn, authlib_res, prefetched) =
+            tokio::join!(skin_fut, cape_fut, authlib_fut, meta_fut);
+        if let Some(w) = skin_warn {
+            emit_log(app, &id, w, "warn");
+        }
+        if let Some(w) = cape_warn {
+            emit_log(app, &id, w, "warn");
+        }
+        let mut agent_args = Vec::new();
+        match authlib_res {
+            Ok(jar) => {
+                if let Some(prefetched) = prefetched {
+                    agent_args.push(format!("-Dauthlibinjector.yggdrasil.prefetched={prefetched}"));
+                }
+                agent_args.push("-Dauthlibinjector.noLogFile=true".to_string());
+                agent_args.push(format!("-javaagent:{}={}", jar.display(), super::appearance::SKIN_SERVER));
             }
             Err(e) => emit_log(app, &id, format!("Skins off: {e}"), "warn"),
         }
-    }
+        Ok(agent_args)
+    };
+
+    let (java_res, agent_res) = tokio::join!(java_fut, appearance_fut);
+    let (java_bin, java_cache_hit) = java_res?;
+    let agent_args = agent_res?;
+    let done_parallel = tracker.elapsed_ms();
+    tracker.update(|t| {
+        t.java_resolve_ms = Some(done_parallel.saturating_sub(java_start));
+        t.appearance_ms = Some(done_parallel.saturating_sub(appearance_start));
+        t.java_cache_hit = java_cache_hit;
+    });
+
+    let spawn_start = tracker.elapsed_ms();
+    let jvm_str = extra_jvm_from_profile.unwrap_or_else(|| instance.java_args.clone());
+    let mut extra_jvm = crate::platform::split_command_args(&settings.jvm_args);
+    extra_jvm.extend(normalize_extra_jvm_args(&jvm_str, instance.memory_max_mb));
+    extra_jvm.extend(agent_args);
+
     let mut cmd = build(LaunchSpec {
         java: java_bin,
         installed: &installed,
@@ -182,6 +278,7 @@ async fn run(
             cmd.arg("--server").arg(host).arg("--port").arg(port);
         }
     }
+    #[cfg(target_os = "linux")]
     if settings.discrete_gpu {
         cmd.env("__NV_PRIME_RENDER_OFFLOAD", "1")
             .env("__VK_LAYER_NV_optimus", "NVIDIA_only")
@@ -193,8 +290,12 @@ async fn run(
 
     emit_log(app, &id, format!("Starting Minecraft {version} for '{}'", account.username), "info");
     let child = cmd.spawn().map_err(|e| format!("Could not start Java: {e}"))?;
+    tracker.update(|t| t.spawn_setup_ms = Some(tracker.elapsed_ms().saturating_sub(spawn_start)));
+    tracker.mark_spawned(app);
+
     register_running(&id, child.id());
-    spawn_log_streamers(app.clone(), id, child);
+    let _ = app.emit("instance-started", &id);
+    spawn_log_streamers(app.clone(), id, child, Some(tracker));
     Ok(())
 }
 
@@ -202,7 +303,11 @@ async fn run(
 pub fn start_rust(app: AppHandle, instance: Instance, account: Account, settings: LauncherSettings) {
     thread::spawn(move || {
         let id = instance.id.clone();
-        let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        let runtime = match tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+        {
             Ok(runtime) => runtime,
             Err(e) => {
                 emit_log(&app, &id, format!("Could not start the launcher's worker: {e}"), "error");
@@ -230,6 +335,13 @@ async fn run_rust(
     settings: &LauncherSettings,
 ) -> Result<(), String> {
     let id = instance.id.clone();
+    let tracker = LaunchTracker::new(
+        &id,
+        "rust",
+        "horizon-rust",
+        &instance.game_version,
+        account.is_offline,
+    );
     let game_dir = expand_home(&instance.game_dir);
     tokio::fs::create_dir_all(&game_dir).await.map_err(super::err)?;
     let client = http();
@@ -243,8 +355,6 @@ async fn run_rust(
         );
     };
 
-    // A binary and resources the player set in Settings are used as they are; otherwise the
-    // latest release is installed and its files prepared.
     let custom_binary = PathBuf::from(&settings.horizon_binary_path);
     let custom_resources = PathBuf::from(&settings.horizon_resources_path);
     let (binary, resources) = if !settings.horizon_binary_path.is_empty()
@@ -269,9 +379,11 @@ async fn run_rust(
         .arg(&account.username)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+    crate::platform::no_window(&mut cmd);
     for (key, value) in super::appearance::horizon_env(&client, account).await {
         cmd.env(key, value);
     }
+    #[cfg(target_os = "linux")]
     if settings.discrete_gpu {
         cmd.env("__NV_PRIME_RENDER_OFFLOAD", "1")
             .env("__VK_LAYER_NV_optimus", "NVIDIA_only")
@@ -280,20 +392,38 @@ async fn run_rust(
             .env("WGPU_BACKEND", "vulkan")
             .env("__EGL_VENDOR_LIBRARY_FILENAMES", NVIDIA_EGL_VENDOR);
     }
+    #[cfg(windows)]
+    if settings.discrete_gpu {
+        // Hint adapter name on Windows without forcing Vulkan (older GPUs may require DX11/DX12/GL).
+        cmd.env("WGPU_POWER_PREFERENCE", "high");
+    }
     let child = cmd.spawn().map_err(|e| format!("Could not start the Horizon game: {e}"))?;
+    tracker.mark_spawned(app);
     register_running(&id, child.id());
-    spawn_log_streamers(app.clone(), id, child);
+    let _ = app.emit("instance-started", &id);
+    spawn_log_streamers(app.clone(), id, child, Some(tracker));
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::offline_uuid;
+    use super::{normalize_extra_jvm_args, offline_uuid};
 
     #[test]
     fn offline_uuid_matches_minecraft() {
-        // The UUID Minecraft gives the offline player "Notch".
         assert_eq!(offline_uuid("Notch"), "b50ad385-829d-3141-a216-7e7d7539ba7f");
+    }
+
+    #[test]
+    fn drops_legacy_boilerplate_xmx_override() {
+        assert_eq!(
+            normalize_extra_jvm_args("-Xmx4G -XX:+UseG1GC", 2048),
+            vec!["-XX:+UseG1GC"]
+        );
+        assert_eq!(
+            normalize_extra_jvm_args("-Xmx6G -XX:+UseG1GC", 2048),
+            vec!["-Xmx6G", "-XX:+UseG1GC"]
+        );
     }
 }
 

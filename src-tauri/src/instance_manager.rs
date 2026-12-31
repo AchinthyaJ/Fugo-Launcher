@@ -4,6 +4,41 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+/// In-memory cache of discovered instances so repeated IPC calls (launch, mod list, edits)
+/// never re-traverse every instance directory or re-write `instances.json`.
+static INSTANCES_CACHE: OnceLock<Mutex<Option<Vec<Instance>>>> = OnceLock::new();
+
+fn cache_slot() -> &'static Mutex<Option<Vec<Instance>>> {
+    INSTANCES_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn set_instances_cache(list: &[Instance]) {
+    if let Ok(mut guard) = cache_slot().lock() {
+        *guard = Some(list.to_vec());
+    }
+}
+
+pub fn invalidate_instances_cache() {
+    if let Ok(mut guard) = cache_slot().lock() {
+        *guard = None;
+    }
+}
+
+/// Safe folder slug for Windows and Linux (handles reserved names, illegal chars, length cap).
+fn instance_slug(raw: &str, fallback: &str) -> String {
+    let base = raw
+        .to_lowercase()
+        .replace(|c: char| !c.is_alphanumeric(), "-");
+    let collapsed = base
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let trimmed = if collapsed.is_empty() { fallback } else { &collapsed };
+    crate::platform::sanitize_filename(trimmed, fallback, 64)
+}
 
 /// Path to Fugo / Death Client instances folder: ~/.minecraft/death-client/instances
 pub fn get_instances_dir() -> PathBuf {
@@ -293,25 +328,39 @@ pub fn write_death_profile(inst: &Instance) -> Result<(), String> {
     };
 
     let path = dir.join("death-profile.json");
-    let json = serde_json::to_string_pretty(&profile).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())
+    let json = serde_json::to_vec_pretty(&profile).map_err(|e| e.to_string())?;
+    crate::platform::atomic_write(&path, &json)
 }
 
 pub fn load_instances() -> Vec<Instance> {
+    if let Ok(guard) = cache_slot().lock()
+        && let Some(cached) = guard.as_ref()
+    {
+        return cached.clone();
+    }
+    rescan_instances()
+}
+
+pub fn rescan_instances() -> Vec<Instance> {
     let instances_dir = get_instances_dir();
 
     // Read any existing cached instances.json
     let mut cached_map: std::collections::HashMap<String, Instance> = std::collections::HashMap::new();
+    let mut previous_json_raw: Option<String> = None;
     for file in [
         get_death_client_dir().join("instances.json"),
         get_app_dir().join("instances.json"),
     ] {
-        if let Ok(data) = fs::read_to_string(&file)
-            && let Ok(list) = serde_json::from_str::<Vec<Instance>>(&data) {
+        if let Ok(data) = fs::read_to_string(&file) {
+            if previous_json_raw.is_none() {
+                previous_json_raw = Some(data.clone());
+            }
+            if let Ok(list) = serde_json::from_str::<Vec<Instance>>(&data) {
                 for inst in list {
                     cached_map.entry(inst.id.clone()).or_insert(inst);
                 }
             }
+        }
     }
 
     let mut discovered: Vec<Instance> = Vec::new();
@@ -371,20 +420,33 @@ pub fn load_instances() -> Vec<Instance> {
                         } else if let Some(ref c) = cached {
                             c.java_args.clone()
                         } else {
-                            "-Xmx4G -XX:+UseG1GC".to_string()
+                            String::new()
                         };
                         let profile_loader_version = v
                             .get("loaderVersion")
                             .and_then(|x| x.as_str())
                             .filter(|s| !s.trim().is_empty())
                             .map(String::from);
-                        let (loader, loader_version) = settle_loader(&path, loader, profile_loader_version);
+                        // Avoid opening every mod JAR as a ZIP on every startup for already-tracked instances.
+                        let (loader, loader_version) = if !is_rust
+                            && loader == "vanilla"
+                            && cached.is_none()
+                        {
+                            settle_loader(&path, loader, profile_loader_version)
+                        } else {
+                            (loader, profile_loader_version)
+                        };
                         let last_played = cached.as_ref().and_then(|c| c.last_played.clone());
                         let created_at = v.get("createdUtc")
                             .and_then(|c| c.as_str())
                             .and_then(|d| d.split('T').next())
                             .map(String::from)
                             .unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
+
+                        let memory_min_mb = cached
+                            .as_ref()
+                            .map(|c| c.memory_min_mb.min(memory_max_mb.max(256)))
+                            .unwrap_or_else(|| crate::platform::default_min_memory_mb(memory_max_mb));
 
                         let inst = Instance {
                             id: folder_name,
@@ -395,14 +457,14 @@ pub fn load_instances() -> Vec<Instance> {
                             game_dir: path.to_string_lossy().to_string(),
                             banner,
                             icon: "minecraft_icon.png".to_string(),
-                            memory_min_mb: 2048,
+                            memory_min_mb,
                             memory_max_mb,
                             java_args,
                             created_at,
                             last_played,
                             loader_version,
                         };
-                        if is_rust {
+                        if is_rust && v.get("loader").and_then(|l| l.as_str()) != Some("horizon-rust") {
                             let _ = write_death_profile(&inst);
                         }
                         discovered.push(inst);
@@ -513,25 +575,29 @@ pub fn load_instances() -> Vec<Instance> {
         }
     });
 
-    let _ = save_instances(&discovered);
+    // Only persist instances.json if the discovered state actually changed.
+    if let Ok(new_json) = serde_json::to_string_pretty(&discovered)
+        && previous_json_raw.as_deref() != Some(new_json.as_str())
+    {
+        let _ = save_instances(&discovered);
+    }
+    set_instances_cache(&discovered);
     discovered
 }
 
 pub fn save_instances(instances: &[Instance]) -> Result<(), String> {
-    let json = serde_json::to_string_pretty(instances).map_err(|e| e.to_string())?;
-    let _ = fs::write(get_death_client_dir().join("instances.json"), &json);
-    let _ = fs::write(get_app_dir().join("instances.json"), &json);
+    let json = serde_json::to_vec_pretty(instances).map_err(|e| e.to_string())?;
+    let dc_dir = get_death_client_dir();
+    let _ = fs::create_dir_all(&dc_dir);
+    crate::platform::atomic_write(&dc_dir.join("instances.json"), &json)?;
+    let _ = crate::platform::atomic_write(&get_app_dir().join("instances.json"), &json);
+    set_instances_cache(instances);
     Ok(())
 }
 
 pub fn create_instance(req: CreateInstanceRequest) -> Result<Instance, String> {
     let mut instances = load_instances();
-    let slug = req
-        .name
-        .to_lowercase()
-        .replace(|c: char| !c.is_alphanumeric(), "-");
-    let slug = slug.trim_matches('-').to_string();
-    let base_slug = if slug.is_empty() { "profile".to_string() } else { slug };
+    let base_slug = instance_slug(&req.name, "profile");
 
     let instances_dir = get_instances_dir();
     let mut candidate = instances_dir.join(&base_slug);
@@ -560,9 +626,9 @@ pub fn create_instance(req: CreateInstanceRequest) -> Result<Instance, String> {
         game_dir: game_dir.to_string_lossy().to_string(),
         banner,
         icon: "minecraft_icon.png".to_string(),
-        memory_min_mb: 2048,
+        memory_min_mb: crate::platform::default_min_memory_mb(4096),
         memory_max_mb: 4096,
-        java_args: "-Xmx4G -XX:+UseG1GC".to_string(),
+        java_args: String::new(),
         created_at: chrono::Local::now().format("%Y-%m-%d").to_string(),
         last_played: None,
         loader_version: None,
@@ -579,12 +645,16 @@ pub fn delete_instance(id: &str) -> Result<(), String> {
     if let Some(inst) = instances.iter().find(|i| i.id == id) {
         let p = PathBuf::from(&inst.game_dir);
         if p.exists() {
-            let _ = fs::remove_dir_all(p);
+            crate::platform::remove_dir_all_retry(&p)
+                .map_err(|e| format!("Could not remove instance folder (is the game still open?): {e}"))?;
         }
     }
-    let direct_p = get_instances_dir().join(id);
-    if direct_p.exists() {
-        let _ = fs::remove_dir_all(direct_p);
+    let direct_p = crate::platform::safe_join_single(&get_instances_dir(), id);
+    if let Ok(direct_p) = direct_p
+        && direct_p.exists()
+    {
+        crate::platform::remove_dir_all_retry(&direct_p)
+            .map_err(|e| format!("Could not remove instance folder (is the game still open?): {e}"))?;
     }
     instances.retain(|i| i.id != id);
     save_instances(&instances)
@@ -657,7 +727,7 @@ pub fn toggle_instance_mod(instance_id: &str, filename: &str, enabled: bool) -> 
         .ok_or_else(|| format!("Instance {instance_id} not found"))?;
 
     let mods_dir = PathBuf::from(&inst.game_dir).join("mods");
-    let current_path = mods_dir.join(filename);
+    let current_path = crate::platform::safe_join_single(&mods_dir, filename)?;
     if !current_path.exists() {
         return Err(format!("Mod file {filename} does not exist"));
     }
@@ -670,8 +740,8 @@ pub fn toggle_instance_mod(instance_id: &str, filename: &str, enabled: bool) -> 
         filename.to_string()
     };
 
-    let target_path = mods_dir.join(target_filename);
-    fs::rename(current_path, target_path).map_err(|e| e.to_string())
+    let target_path = crate::platform::safe_join_single(&mods_dir, &target_filename)?;
+    crate::platform::rename_retry(&current_path, &target_path).map_err(|e| e.to_string())
 }
 
 pub fn delete_instance_mod(instance_id: &str, filename: &str) -> Result<(), String> {
@@ -681,9 +751,10 @@ pub fn delete_instance_mod(instance_id: &str, filename: &str) -> Result<(), Stri
         .find(|i| i.id == instance_id)
         .ok_or_else(|| format!("Instance {instance_id} not found"))?;
 
-    let file_path = PathBuf::from(&inst.game_dir).join("mods").join(filename);
+    let mods_dir = PathBuf::from(&inst.game_dir).join("mods");
+    let file_path = crate::platform::safe_join_single(&mods_dir, filename)?;
     if file_path.exists() {
-        fs::remove_file(file_path).map_err(|e| e.to_string())?;
+        crate::platform::remove_file_retry(&file_path).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -694,10 +765,15 @@ fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) -> Result<(), Stri
         let entry_path = entry.path();
         let target_path = dst.join(entry.file_name());
         let file_type = entry.file_type().map_err(|e| e.to_string())?;
+        if file_type.is_symlink() {
+            // Skip symlinks/junctions to prevent infinite recursion during copy.
+            continue;
+        }
         if file_type.is_dir() {
             copy_dir_all(&entry_path, &target_path)?;
         } else if file_type.is_file() {
-            let _ = fs::copy(&entry_path, &target_path);
+            fs::copy(&entry_path, &target_path)
+                .map_err(|e| format!("Failed copying {}: {e}", entry_path.display()))?;
         }
     }
     Ok(())
@@ -717,6 +793,26 @@ pub fn pick_directory() -> Result<Option<String>, String> {
                 }
             }
     }
+    #[cfg(windows)]
+    {
+        let script = concat!(
+            "Add-Type -AssemblyName System.Windows.Forms; ",
+            "$d = New-Object System.Windows.Forms.FolderBrowserDialog; ",
+            "$d.Description = 'Select Instance Directory to Import'; ",
+            "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }"
+        );
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
+        crate::platform::no_window(&mut cmd);
+        if let Ok(o) = cmd.output()
+            && o.status.success()
+        {
+            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if !s.is_empty() {
+                return Ok(Some(s));
+            }
+        }
+    }
     Ok(None)
 }
 
@@ -733,6 +829,27 @@ pub fn pick_zip_file() -> Result<Option<String>, String> {
                     return Ok(Some(s));
                 }
             }
+    }
+    #[cfg(windows)]
+    {
+        let script = concat!(
+            "Add-Type -AssemblyName System.Windows.Forms; ",
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; ",
+            "$d.Filter = 'Zip Archives (*.zip)|*.zip|All Files (*.*)|*.*'; ",
+            "$d.Title = 'Select Instance Backup (.zip) to Import'; ",
+            "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }"
+        );
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
+        crate::platform::no_window(&mut cmd);
+        if let Ok(o) = cmd.output()
+            && o.status.success()
+        {
+            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if !s.is_empty() {
+                return Ok(Some(s));
+            }
+        }
     }
     Ok(None)
 }
@@ -815,11 +932,7 @@ pub fn import_instance_directory(source_path_str: &str, edition_override: Option
     let target_dir = if is_already_in_instances_root {
         source.clone()
     } else {
-        let slug = instance_name
-            .to_lowercase()
-            .replace(|c: char| !c.is_alphanumeric(), "-");
-        let slug = slug.trim_matches('-').to_string();
-        let base_slug = if slug.is_empty() { "imported".to_string() } else { slug };
+    let base_slug = instance_slug(&instance_name, "imported");
 
         let mut candidate = instances_dir.join(&base_slug);
         let mut counter = 2;
@@ -882,11 +995,7 @@ pub fn import_instance_zip(zip_path_str: &str, edition_override: Option<&str>) -
         .map(|f| f.to_string_lossy().to_string())
         .unwrap_or_else(|| "imported-zip".to_string());
 
-    let slug = file_stem
-        .to_lowercase()
-        .replace(|c: char| !c.is_alphanumeric(), "-");
-    let slug = slug.trim_matches('-').to_string();
-    let base_slug = if slug.is_empty() { "imported-zip".to_string() } else { slug };
+    let base_slug = instance_slug(&file_stem, "imported-zip");
 
     let instances_dir = get_instances_dir();
     let mut candidate = instances_dir.join(&base_slug);
@@ -943,7 +1052,7 @@ pub fn list_instance_content(instance_id: &str, subfolder: &str) -> Result<Vec<I
         .find(|i| i.id == instance_id)
         .ok_or_else(|| format!("Instance {instance_id} not found"))?;
 
-    let folder = PathBuf::from(&inst.game_dir).join(subfolder);
+    let folder = crate::platform::safe_join_single(&PathBuf::from(&inst.game_dir), subfolder)?;
     if !folder.exists() {
         return Ok(Vec::new());
     }
@@ -1016,8 +1125,8 @@ pub fn toggle_instance_content(instance_id: &str, subfolder: &str, filename: &st
         .find(|i| i.id == instance_id)
         .ok_or_else(|| format!("Instance {instance_id} not found"))?;
 
-    let dir = PathBuf::from(&inst.game_dir).join(subfolder);
-    let current_path = dir.join(filename);
+    let dir = crate::platform::safe_join_single(&PathBuf::from(&inst.game_dir), subfolder)?;
+    let current_path = crate::platform::safe_join_single(&dir, filename)?;
     if !current_path.exists() {
         return Err(format!("Content file {filename} does not exist"));
     }
@@ -1030,8 +1139,8 @@ pub fn toggle_instance_content(instance_id: &str, subfolder: &str, filename: &st
         filename.to_string()
     };
 
-    let target_path = dir.join(target_filename);
-    fs::rename(current_path, target_path).map_err(|e| e.to_string())
+    let target_path = crate::platform::safe_join_single(&dir, &target_filename)?;
+    crate::platform::rename_retry(&current_path, &target_path).map_err(|e| e.to_string())
 }
 
 pub fn delete_instance_content(instance_id: &str, subfolder: &str, filename: &str) -> Result<(), String> {
@@ -1041,12 +1150,13 @@ pub fn delete_instance_content(instance_id: &str, subfolder: &str, filename: &st
         .find(|i| i.id == instance_id)
         .ok_or_else(|| format!("Instance {instance_id} not found"))?;
 
-    let file_path = PathBuf::from(&inst.game_dir).join(subfolder).join(filename);
+    let dir = crate::platform::safe_join_single(&PathBuf::from(&inst.game_dir), subfolder)?;
+    let file_path = crate::platform::safe_join_single(&dir, filename)?;
     if file_path.exists() {
         if file_path.is_dir() {
-            fs::remove_dir_all(file_path).map_err(|e| e.to_string())?;
+            crate::platform::remove_dir_all_retry(&file_path).map_err(|e| e.to_string())?;
         } else {
-            fs::remove_file(file_path).map_err(|e| e.to_string())?;
+            crate::platform::remove_file_retry(&file_path).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
@@ -1060,10 +1170,7 @@ pub fn duplicate_instance(instance_id: &str) -> Result<Instance, String> {
         .ok_or_else(|| format!("Instance {instance_id} not found"))?;
 
     let new_name = format!("{} (Copy)", inst.name);
-    let slug = new_name
-        .to_lowercase()
-        .replace(|c: char| !c.is_alphanumeric(), "-");
-    let slug = slug.trim_matches('-').to_string();
+    let slug = instance_slug(&new_name, "copy");
 
     let instances_dir = get_instances_dir();
     let mut candidate = instances_dir.join(&slug);
@@ -1099,7 +1206,7 @@ pub fn duplicate_instance(instance_id: &str) -> Result<Instance, String> {
         java_args: inst.java_args,
         created_at: chrono::Local::now().format("%Y-%m-%d").to_string(),
         last_played: None,
-        loader_version: None,
+        loader_version: inst.loader_version,
     };
 
     let _ = write_death_profile(&new_inst);

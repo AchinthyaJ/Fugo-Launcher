@@ -134,19 +134,7 @@ pub fn sensible_default_memory_mb(backend: &ServerBackend) -> u32 {
 }
 
 pub fn read_total_system_ram_mb() -> Option<u64> {
-    #[cfg(target_os = "linux")]
-    if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
-        for line in meminfo.lines() {
-            if let Some(rest) = line.strip_prefix("MemTotal:") {
-                let kb: u64 = rest
-                    .split_whitespace()
-                    .next()
-                    .and_then(|s| s.parse().ok())?;
-                return Some(kb / 1024);
-            }
-        }
-    }
-    None
+    crate::platform::total_system_memory_mb()
 }
 
 pub fn detect_server_layout(dir: &Path) -> (ServerBackend, ServerEngine, Option<String>) {
@@ -744,6 +732,7 @@ where
     let jlog = move |stage: &str, _done: usize, _total: usize| log_fn(stage);
     let java_bin = crate::mc::java::ensure_java(client, java_major, None, &jlog).await?;
     let mut cmd = Command::new(java_bin);
+    crate::platform::no_window_tokio(&mut cmd);
     cmd.arg(format!("-Xmx{}M", server.memory_mb))
         .arg(format!("-Xms{}M", server.memory_mb.min(512)))
         .arg("-jar")
@@ -1110,7 +1099,9 @@ where
     write_atomic(&installer_jar, &bytes).await?;
 
     log_fn(&format!("Running {loader_name} --installServer (this may take a moment)..."));
-    let output = Command::new(&java_bin)
+    let mut cmd = Command::new(&java_bin);
+    crate::platform::no_window_tokio(&mut cmd);
+    let output = cmd
         .current_dir(dir)
         .arg("-jar")
         .arg(&installer_jar)
@@ -1139,6 +1130,7 @@ pub fn build_installed_forge_cmd(java_bin: &Path, dir: &Path, memory_mb: u32) ->
                 let candidate = entry.path().join(args_name);
                 if candidate.is_file() {
                     let mut cmd = Command::new(java_bin);
+    crate::platform::no_window_tokio(&mut cmd);
                     cmd.arg(format!("-Xmx{memory_mb}M"))
                         .arg(format!("-Xms{}M", memory_mb.min(512)))
                         .arg(format!("@{}", candidate.to_string_lossy()))

@@ -38,8 +38,8 @@ mod tests {
 
 pub fn save_accounts(accounts: &[Account]) -> Result<(), String> {
     let file = get_app_dir().join("accounts.json");
-    let json = serde_json::to_string_pretty(accounts).map_err(|e| e.to_string())?;
-    fs::write(file, json).map_err(|e| e.to_string())
+    let json = serde_json::to_vec_pretty(accounts).map_err(|e| e.to_string())?;
+    crate::platform::atomic_write(&file, &json)
 }
 
 pub fn get_active_account() -> Option<Account> {

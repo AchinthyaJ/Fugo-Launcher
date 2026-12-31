@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { Suspense, lazy, useState, useEffect, useRef } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -26,20 +26,21 @@ import {
   Layers
 } from "lucide-react";
 import ArtworkBackground from "./components/ArtworkBackground";
-import CustomizeTab from "./components/CustomizeTab";
 import { Prefs, applyCursorPack, backgroundSrc, loadPrefs, savePrefs, urlToDataUrl } from "./customize";
 import FloatingDock from "./components/FloatingDock";
 import HomeHero from "./components/HomeHero";
 import LoaderPicker, { LoaderName } from "./components/LoaderPicker";
 import GameVersionPicker from "./components/GameVersionPicker";
 import Dropdown from "./components/Dropdown";
-import InstanceDashboard from "./components/InstanceDashboard";
 import type { Account, Instance } from "./model";
 import AccountSwitcher from "./components/AccountSwitcher";
 import Welcome from "./components/Welcome";
 import MicrosoftSignIn from "./components/MicrosoftSignIn";
 import ToggleSwitch from "./components/ToggleSwitch";
-import ServersTab from "./components/ServersTab";
+
+const CustomizeTab = lazy(() => import("./components/CustomizeTab"));
+const InstanceDashboard = lazy(() => import("./components/InstanceDashboard"));
+const ServersTab = lazy(() => import("./components/ServersTab"));
 
 
 interface LauncherSettings {
@@ -106,6 +107,10 @@ function mostRecentlyPlayed(list: Instance[]): Instance | undefined {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<"home" | "instances" | "mods" | "customize" | "settings" | "servers">("home");
+  const [serversVisited, setServersVisited] = useState(false);
+  useEffect(() => {
+    if (activeTab === "servers") setServersVisited(true);
+  }, [activeTab]);
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   useEffect(() => {
     savePrefs(prefs);
@@ -146,7 +151,11 @@ export default function App() {
   ]);
 
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>("fabulously-optimized");
+  const [instancesLoaded, setInstancesLoaded] = useState(!isTauri());
   const [runningInstances, setRunningInstances] = useState<string[]>([]);
+  const [instanceLogs, setInstanceLogs] = useState<Record<string, { timestamp: string; level: string; text: string }[]>>({});
+  const pendingAfterLaunchRef = useRef<string | null>(null);
+  const afterLaunchSettingRef = useRef<string>("close");
   // No placeholder account: an empty list is what shows the welcome. `accountsLoaded` keeps that
   // screen from flashing before the saved accounts arrive (outside Tauri there is nothing to load).
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -216,12 +225,18 @@ export default function App() {
 
   // The background Horizon Nightly check (`horizon-update` from the backend), shown in Settings.
   const [horizonUpdate, setHorizonUpdate] = useState<{ stage: string; version?: string; message?: string } | null>(null);
-  // Settings are saved only once they have loaded, so the defaults never overwrite the file.
+  // Settings are saved only once they have loaded and actually changed by the user,
+  // so initial load never writes defaults or triggers a redundant disk write.
   const settingsLoaded = useRef(false);
+  const skipNextSettingsSave = useRef(false);
   useEffect(() => {
-    if (settingsLoaded.current && isTauri()) {
-      invoke("save_settings", { settings }).catch(console.error);
+    afterLaunchSettingRef.current = settings.after_launch;
+    if (!settingsLoaded.current || !isTauri()) return;
+    if (skipNextSettingsSave.current) {
+      skipNextSettingsSave.current = false;
+      return;
     }
+    invoke("save_settings", { settings }).catch(console.error);
   }, [settings]);
   const [isBuildingHorizon, setIsBuildingHorizon] = useState(false);
 
@@ -240,7 +255,7 @@ export default function App() {
           // Start on the instance played most recently; with none played yet, the first one.
           setSelectedInstanceId(mostRecentlyPlayed(res)?.id ?? res[0].id);
         }
-      }).catch(console.error);
+      }).catch(console.error).finally(() => setInstancesLoaded(true));
 
       invoke<Account[]>("get_accounts").then(async (res) => {
         setAccountsLoaded(true);
@@ -265,15 +280,44 @@ export default function App() {
       invoke<LauncherSettings>("get_settings")
         .then((loaded) => {
           settingsLoaded.current = true;
+          skipNextSettingsSave.current = true;
           setSettings(loaded);
         })
         .catch(console.error);
       invoke<string[]>("get_running_instances").then(setRunningInstances).catch(console.error);
 
+      const unlistenStarted = listen<string>("instance-started", (event) => {
+        const id = event.payload;
+        setRunningInstances((prev) => (prev.includes(id) ? prev : [...prev, id]));
+        if (pendingAfterLaunchRef.current === id) {
+          pendingAfterLaunchRef.current = null;
+          if (afterLaunchSettingRef.current === "close") invoke("window_close").catch(() => {});
+          if (afterLaunchSettingRef.current === "minimize") invoke("window_minimize").catch(() => {});
+        }
+      });
+
       const unlistenExit = listen<string>("instance-stopped", (event) => {
+        if (pendingAfterLaunchRef.current === event.payload) {
+          pendingAfterLaunchRef.current = null;
+        }
         setRunningInstances((prev) => prev.filter((id) => id !== event.payload));
         setDownload(null);
       });
+
+      const unlistenLog = listen<{ instance_id: string; text: string; level: string; timestamp: string }>(
+        "instance-log",
+        (event) => {
+          const entry = event.payload;
+          setInstanceLogs((prev) => {
+            const list = prev[entry.instance_id] ?? [];
+            const next = list.length >= 300 ? list.slice(-299) : list;
+            return {
+              ...prev,
+              [entry.instance_id]: [...next, { timestamp: entry.timestamp, level: entry.level, text: entry.text }],
+            };
+          });
+        }
+      );
 
       const unlistenDownload = listen<{ stage: string; done: number; total: number }>("install-progress", (event) => {
         setDownload(event.payload.stage === "Ready" ? null : event.payload);
@@ -291,7 +335,9 @@ export default function App() {
       });
 
       return () => {
+        unlistenStarted.then((f) => f());
         unlistenExit.then((f) => f());
+        unlistenLog.then((f) => f());
         unlistenDownload.then((f) => f());
         unlistenBuild.then((f) => f());
         unlistenHorizonUpdate.then((f) => f());
@@ -300,12 +346,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (isTauri() && selectedInstance) {
+    if (isTauri() && instancesLoaded && activeTab === "mods" && selectedInstance) {
       invoke<InstalledMod[]>("list_instance_mods", { instanceId: selectedInstance.id })
         .then(setInstalledMods)
         .catch(() => setInstalledMods([]));
     }
-  }, [selectedInstanceId]);
+  }, [selectedInstanceId, instancesLoaded, activeTab]);
 
   const handleLaunch = async () => {
     if (!selectedInstance) return;
@@ -387,12 +433,12 @@ export default function App() {
     }
   };
 
-  // The recommended list loads on open, and again when the type, sort or instance changes.
+  // The recommended list loads only when the Mods tab is open (avoids wasted network calls at startup).
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isTauri() || !instancesLoaded || activeTab !== "mods") return;
     handleModSearch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modType, modSort, selectedInstance?.id]);
+  }, [activeTab, instancesLoaded, modType, modSort, selectedInstance?.id]);
 
   const handleInstallMod = async (mod: ModHit) => {
     if (modType !== "modpack" && !selectedInstance) return;
@@ -548,17 +594,17 @@ export default function App() {
     if (isTauri()) {
       try {
         let created: Instance = await invoke("create_instance", { req });
-        if (newInstanceLoaderVersion && created.loader !== "vanilla") {
-          created = { ...created, loader_version: newInstanceLoaderVersion };
+        const needsLoaderVersion = Boolean(newInstanceLoaderVersion && created.loader !== "vanilla");
+        const needsRam = newInstanceRam !== 4096;
+        if (needsLoaderVersion || needsRam) {
+          created = {
+            ...created,
+            loader_version: needsLoaderVersion ? newInstanceLoaderVersion : created.loader_version,
+            memory_max_mb: needsRam ? newInstanceRam : created.memory_max_mb,
+          };
           await invoke("update_instance", { instance: created }).catch(console.error);
         }
-        if (newInstanceRam !== 4096) {
-          const updated = { ...created, memory_max_mb: newInstanceRam };
-          await invoke("update_instance", { instance: updated }).catch(console.error);
-          setInstances((prev) => [...prev, updated]);
-        } else {
-          setInstances((prev) => [...prev, created]);
-        }
+        setInstances((prev) => [...prev, created]);
         setSelectedInstanceId(created.id);
         setShowCreateModal(false);
         setNewInstanceName("");
@@ -644,11 +690,11 @@ export default function App() {
     } else {
       if (isTauri()) {
         try {
+          pendingAfterLaunchRef.current = inst.id;
           await invoke("launch_instance", { instanceId: inst.id });
-          setRunningInstances((prev) => [...prev, inst.id]);
-          if (settings.after_launch === "close") invoke("window_close").catch(() => {});
-          if (settings.after_launch === "minimize") invoke("window_minimize").catch(() => {});
+          setRunningInstances((prev) => (prev.includes(inst.id) ? prev : [...prev, inst.id]));
         } catch (e: any) {
+          pendingAfterLaunchRef.current = null;
           alert(`Launch failed: ${e}`);
         }
       } else {
@@ -723,15 +769,30 @@ export default function App() {
   };
 
   // The welcome's first account: unlike the profile menu's, errors reach the screen (they throw).
-  const createFirstAccount = async (username: string, skin: string) => {
+  const createFirstAccount = async (username: string, skin: string, skinUrl?: string | null, slim?: boolean) => {
     if (isTauri()) {
       const created = await invoke<Account>("create_offline_account", { username, skin, cape: null });
-      setAccounts((prev) => [...prev.map((a) => ({ ...a, is_active: false })), created]);
+      let finalAccount = created;
+      if (skinUrl) {
+        await invoke("set_active_skin", { skinUrl, preset: skin, slim: Boolean(slim) });
+        finalAccount = { ...created, skin_url: skinUrl, skin_slim: Boolean(slim) };
+      }
+      setAccounts((prev) => [...prev.map((a) => ({ ...a, is_active: false })), finalAccount]);
       return;
     }
     setAccounts((prev) => [
       ...prev.map((a) => ({ ...a, is_active: false })),
-      { id: `user-${Date.now()}`, username, uuid: `offline-${username}`, is_offline: true, skin_preset: skin, cape_preset: null, is_active: true },
+      {
+        id: `user-${Date.now()}`,
+        username,
+        uuid: `offline-${username}`,
+        is_offline: true,
+        skin_preset: skin,
+        cape_preset: null,
+        skin_url: skinUrl ?? null,
+        skin_slim: Boolean(slim),
+        is_active: true,
+      },
     ]);
   };
 
@@ -740,7 +801,7 @@ export default function App() {
   const handleClose = () => isTauri() && invoke("window_close");
 
   const capes = ["2011", "2012", "2013", "2015", "2016", "crafter", "migrator"];
-  const skins = ["Steve", "Alex", "Efe", "Noor", "Sunny", "Ari", "Kai", "Makena"];
+  const skins = ["Steve", "Alex", "Efe", "Noor", "Sunny", "Ari", "Kai", "Makena", "Zuri"];
 
   const [showAccounts, setShowAccounts] = useState(false);
 
@@ -883,6 +944,7 @@ export default function App() {
         {activeTab === "instances" && (
           <div className="fugo-tab-enter px-8 pb-12 pt-26 max-w-6xl mx-auto space-y-6 overflow-y-auto h-full">
             {currentDashboardInstance ? (
+              <Suspense fallback={null}>
               <InstanceDashboard
                 instance={currentDashboardInstance}
                 isRunning={runningInstances.includes(currentDashboardInstance.id)}
@@ -918,6 +980,7 @@ export default function App() {
                   if (isTauri()) invoke("open_instance_folder", { id });
                 }}
               />
+              </Suspense>
             ) : (
               <>
                 {/* Header: Instances Title & Compact Action Buttons */}
@@ -1286,7 +1349,7 @@ export default function App() {
                       <div className="space-y-3">
                         <div className="flex items-start gap-3">
                           {mod.icon_url ? (
-                            <img src={mod.icon_url} alt={mod.title} className="w-11 h-11 rounded-[12px] object-contain bg-black/30 border border-white/[0.08]" />
+                            <img src={mod.icon_url} alt={mod.title} loading="lazy" decoding="async" className="w-11 h-11 rounded-[12px] object-contain bg-black/30 border border-white/[0.08]" />
                           ) : (
                             <div className="w-11 h-11 rounded-[12px] bg-[#E86A17]/20 border border-[#E86A17]/30 flex items-center justify-center font-bold text-[#FFA048]">
                               {mod.title.charAt(0)}
@@ -1338,6 +1401,7 @@ export default function App() {
             TAB 4: CUSTOMIZE (Skins & Capes)
             ========================================================================= */}
         {activeTab === "customize" && (
+          <Suspense fallback={null}>
           <CustomizeTab
             username={activeAccount.username}
             skin={activeAccount.skin_preset}
@@ -1363,6 +1427,7 @@ export default function App() {
             prefs={prefs}
             onPrefs={setPrefs}
           />
+          </Suspense>
         )}
 
         {/* =========================================================================
@@ -1534,19 +1599,23 @@ export default function App() {
         )}
 
         {/* =========================================================================
-            TAB 6: SERVERS PAGE (kept mounted to prevent state reset / reload flicker)
+            TAB 6: SERVERS PAGE (lazy-mounted on first visit, then kept mounted to retain state)
             ========================================================================= */}
-        <div className={activeTab === "servers" ? "h-full" : "hidden"}>
-          <ServersTab
-            activeAccount={activeAccount}
-            instances={instances}
-            selectedInstanceId={selectedInstanceId}
-            onSelectInstance={setSelectedInstanceId}
-            onLaunchedInstance={(id) =>
-              setRunningInstances((prev) => (prev.includes(id) ? prev : [...prev, id]))
-            }
-          />
-        </div>
+        {serversVisited && (
+          <div className={activeTab === "servers" ? "h-full" : "hidden"}>
+            <Suspense fallback={null}>
+              <ServersTab
+                activeAccount={activeAccount}
+                instances={instances}
+                selectedInstanceId={selectedInstanceId}
+                onSelectInstance={setSelectedInstanceId}
+                onLaunchedInstance={(id) =>
+                  setRunningInstances((prev) => (prev.includes(id) ? prev : [...prev, id]))
+                }
+              />
+            </Suspense>
+          </div>
+        )}
       </main>
 
       {/* =========================================================================
@@ -2170,13 +2239,32 @@ export default function App() {
               <p className="text-[#6C7A9C]">// Fugo Launcher Process Supervisor</p>
               <p className="text-[#6C7A9C]">// Instance Directory: {showLogsInstance.game_dir}</p>
               <p className="text-[#6C7A9C]">// Game Version: {showLogsInstance.game_version} ({showLogsInstance.edition})</p>
-              <p className="text-[#8E96A8]">[{new Date().toLocaleTimeString()}] [Client thread/INFO]: Setting user: {activeAccount.username}</p>
-              <p className="text-emerald-400">[{new Date().toLocaleTimeString()}] [Client thread/INFO]: Backend engine: {showLogsInstance.edition === "rust" ? "Horizon (wgpu/Vulkan)" : "Java HotSpot"}</p>
-              <p className="text-[#8E96A8]">[{new Date().toLocaleTimeString()}] [Client thread/INFO]: Memory heap limit: {showLogsInstance.memory_max_mb} MB</p>
-              {runningInstances.includes(showLogsInstance.id) ? (
-                <p className="text-emerald-300 font-bold animate-pulse">● Instance is currently executing and active.</p>
+              {(instanceLogs[showLogsInstance.id] ?? []).length > 0 ? (
+                (instanceLogs[showLogsInstance.id] ?? []).map((entry, idx) => (
+                  <p
+                    key={idx}
+                    className={
+                      entry.level === "error"
+                        ? "text-rose-400"
+                        : entry.level === "warn"
+                        ? "text-amber-300"
+                        : "text-[#C5CCD8]"
+                    }
+                  >
+                    [{entry.timestamp}] {entry.text}
+                  </p>
+                ))
               ) : (
-                <p className="text-[#8E96A8]">• Process currently idle. Click "Play Now" to launch this instance.</p>
+                <>
+                  <p className="text-[#8E96A8]">[{new Date().toLocaleTimeString()}] [Client thread/INFO]: Setting user: {activeAccount.username}</p>
+                  <p className="text-emerald-400">[{new Date().toLocaleTimeString()}] [Client thread/INFO]: Backend engine: {showLogsInstance.edition === "rust" ? "Horizon (wgpu)" : "Java HotSpot"}</p>
+                  <p className="text-[#8E96A8]">[{new Date().toLocaleTimeString()}] [Client thread/INFO]: Memory heap limit: {showLogsInstance.memory_max_mb} MB</p>
+                  {runningInstances.includes(showLogsInstance.id) ? (
+                    <p className="text-emerald-300 font-bold animate-pulse">● Waiting for process log output...</p>
+                  ) : (
+                    <p className="text-[#8E96A8]">• Process currently idle. Click "Play" to launch this instance.</p>
+                  )}
+                </>
               )}
             </div>
 

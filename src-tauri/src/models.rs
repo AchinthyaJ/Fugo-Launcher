@@ -151,7 +151,7 @@ pub struct SystemInfo {
 }
 
 pub fn default_jvm_args() -> String {
-    "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -Dsun.stdout.encoding=UTF-8".to_string()
+    "-XX:+UseG1GC -Dsun.stdout.encoding=UTF-8".to_string()
 }
 
 pub fn default_window_width() -> u32 {

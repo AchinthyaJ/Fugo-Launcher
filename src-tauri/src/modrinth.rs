@@ -13,10 +13,10 @@ use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 const MODRINTH_API: &str = "https://api.modrinth.com/v2";
-const APP_USER_AGENT: &str = "fugo-launcher/3.2.0 (achinthyaj)";
+const APP_USER_AGENT: &str = concat!("fugo-launcher/", env!("CARGO_PKG_VERSION"), " (achinthyaj)");
 /// Sidecar in the mods folder: project id to the file that carries it, so a dependency is
 /// not downloaded twice.
 const PROJECTS_FILE: &str = ".horizon-projects.json";
@@ -186,8 +186,8 @@ fn read_projects(dir: &Path) -> HashMap<String, String> {
 }
 
 fn write_projects(dir: &Path, map: &HashMap<String, String>) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
-    fs::write(dir.join(PROJECTS_FILE), text).map_err(|e| e.to_string())
+    let text = serde_json::to_vec_pretty(map).map_err(|e| e.to_string())?;
+    crate::platform::atomic_write(&dir.join(PROJECTS_FILE), &text)
 }
 
 fn find_instance(instance_id: &str) -> Result<Instance, String> {
@@ -424,14 +424,9 @@ struct MrEnv {
     client: Option<String>,
 }
 
-/// A path from a pack, kept inside the instance: no absolute paths and no `..`.
+/// A path from a pack, kept inside the instance: no absolute paths, drive letters, reserved names, or `..`.
 fn safe_relative(path: &str) -> Option<PathBuf> {
-    let p = Path::new(path);
-    if p.components().all(|c| matches!(c, Component::Normal(_))) && !path.is_empty() {
-        Some(p.to_path_buf())
-    } else {
-        None
-    }
+    crate::platform::safe_relative_path(path)
 }
 
 /// Installs a Modrinth modpack as a new Java instance: its Minecraft version and loader,
@@ -505,6 +500,7 @@ async fn build_from_archive(client: &reqwest::Client, project: &Project, archive
         .filter(|f| f.env.as_ref().and_then(|e| e.client.as_deref()) != Some("unsupported"))
         .filter_map(|f| safe_relative(&f.path).map(|rel| (game_dir.join(rel), f)))
         .collect();
+    let concurrency = crate::platform::adaptive_download_concurrency().min(8);
     let results: Vec<Result<(), String>> = stream::iter(jobs)
         .map(|(dest, file)| {
             let client = client.clone();
@@ -513,7 +509,7 @@ async fn build_from_archive(client: &reqwest::Client, project: &Project, archive
                 install::download(&client, url, &dest, file.hashes.get("sha1").map(String::as_str)).await
             }
         })
-        .buffer_unordered(6)
+        .buffer_unordered(concurrency)
         .collect()
         .await;
     if let Some(Err(e)) = results.into_iter().find(|r| r.is_err()) {

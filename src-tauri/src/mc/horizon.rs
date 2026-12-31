@@ -36,7 +36,9 @@ fn archive_name() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => Some("horizon-linux-x86_64.tar.gz"),
         ("windows", "x86_64") => Some("horizon-windows-x64.zip"),
+        ("windows", "aarch64") => Some("horizon-windows-arm64.zip"),
         ("macos", "aarch64") => Some("horizon-macos-arm64.zip"),
+        ("macos", "x86_64") => Some("horizon-macos-x64.zip"),
         _ => None,
     }
 }
@@ -78,9 +80,34 @@ pub fn releases_dir() -> PathBuf {
     data_root().join("horizon")
 }
 
+/// Reads `minecraft.version` from `<release>/research-lock.json` when present.
+fn lock_minecraft_version(release: &Path) -> Option<String> {
+    let bytes = std::fs::read(release.join("research-lock.json")).ok()?;
+    let lock: Lock = serde_json::from_slice(&bytes).ok()?;
+    let v = lock.minecraft.version.trim();
+    (!v.is_empty()).then(|| v.to_string())
+}
+
 /// Prepared game files inside a release folder.
+/// Uses the pinned Minecraft version from `research-lock.json` (e.g. `26.4.1`), otherwise scans
+/// `.local/horizon-client/` for a prepared directory, falling back to `26.3` only for legacy layouts.
 pub fn resources_in(release: &Path) -> PathBuf {
-    release.join(".local").join("horizon-client").join("26.3")
+    let base = release.join(".local").join("horizon-client");
+    if let Some(version) = lock_minecraft_version(release) {
+        return base.join(version);
+    }
+    if let Ok(entries) = std::fs::read_dir(&base) {
+        let mut prepared: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir() && is_prepared(p))
+            .collect();
+        prepared.sort();
+        if let Some(found) = prepared.pop() {
+            return found;
+        }
+    }
+    base.join("26.3")
 }
 
 pub fn is_prepared(resources: &Path) -> bool {
@@ -96,9 +123,26 @@ fn stripped(path: &Path) -> Option<PathBuf> {
     Some(rest)
 }
 
+/// Detects whether `archive` is a ZIP file by extension or PK magic bytes so Windows/macOS
+/// archives are never mistakenly fed to the gzip/tar extractor.
+fn is_zip_archive(archive: &Path) -> bool {
+    if archive
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+    {
+        return true;
+    }
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(archive) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    f.read_exact(&mut magic).is_ok() && matches!(magic, [b'P', b'K', 3, 4] | [b'P', b'K', 5, 6] | [b'P', b'K', 7, 8])
+}
+
 fn extract_release(archive: &Path, dest: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dest).map_err(err)?;
-    if archive.to_string_lossy().ends_with(".zip") {
+    if is_zip_archive(archive) {
         let mut zip = zip::ZipArchive::new(std::fs::File::open(archive).map_err(err)?).map_err(err)?;
         for index in 0..zip.len() {
             let mut entry = zip.by_index(index).map_err(err)?;
@@ -163,38 +207,68 @@ pub async fn ensure_release(client: &reqwest::Client, log: &Log) -> Result<PathB
         .map_err(err)?;
     let expected = archive_digest(&sums, archive).ok_or_else(|| format!("SHA256SUMS does not list {archive}"))?;
     let dir = releases_dir().join(version_folder(&expected));
-    if dir.join(binary_name()).is_file() && dir.join(prepare_name()).is_file() {
+    let has_binary = dir.join(binary_name()).is_file();
+    let has_prepare = dir.join(prepare_name()).is_file();
+    let has_lock = dir.join("research-lock.json").is_file();
+    let already_prepared = has_binary && is_prepared(&resources_in(&dir));
+    // Ready if prepared already, or if binary + preparer + lockfile are all present.
+    if already_prepared || (has_binary && has_prepare && has_lock) {
         return Ok(dir);
     }
 
     let url = asset_url(archive).ok_or_else(|| format!("Horizon {tag} has no {archive}"))?;
     log("Downloading the Horizon Nightly...");
-    let bytes = client
-        .get(url)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(err)?
-        .bytes()
-        .await
-        .map_err(err)?;
-    if !format!("{:x}", Sha256::digest(&bytes)).eq_ignore_ascii_case(&expected) {
-        return Err(format!("The Horizon {tag} download failed its checksum"));
-    }
-
     let root = releases_dir();
     tokio::fs::create_dir_all(&root).await.map_err(err)?;
-    let archive_path = root.join(format!("{tag}.archive"));
+    // Preserve the real archive filename/extension (`.zip` on Windows/macOS, `.tar.gz` on Linux).
+    let archive_path = root.join(format!("{tag}-{archive}"));
     let partial = root.join(format!("{tag}.partial"));
-    tokio::fs::write(&archive_path, &bytes).await.map_err(err)?;
-    let _ = tokio::fs::remove_dir_all(&partial).await;
+
+    // Stream archive directly to disk while hashing to avoid buffering large releases in RAM.
+    {
+        use futures_util::StreamExt;
+        use std::io::Write;
+        let response = client
+            .get(url)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(err)?;
+        let mut file = std::fs::File::create(&archive_path).map_err(err)?;
+        let mut hasher = Sha256::new();
+        let mut stream = response.bytes_stream();
+        while let Some(chunk_res) = stream.next().await {
+            let chunk = match chunk_res {
+                Ok(c) => c,
+                Err(e) => {
+                    drop(file);
+                    let _ = crate::platform::remove_file_retry(&archive_path);
+                    return Err(format!("Horizon download interrupted: {e}"));
+                }
+            };
+            hasher.update(&chunk);
+            if let Err(e) = file.write_all(&chunk) {
+                drop(file);
+                let _ = crate::platform::remove_file_retry(&archive_path);
+                return Err(err(e));
+            }
+        }
+        let _ = file.sync_data();
+        drop(file);
+        if !format!("{:x}", hasher.finalize()).eq_ignore_ascii_case(&expected) {
+            let _ = crate::platform::remove_file_retry(&archive_path);
+            return Err(format!("The Horizon {tag} download failed its checksum"));
+        }
+    }
+
+    let _ = crate::platform::remove_dir_all_retry(&partial);
     let (from, to) = (archive_path.clone(), partial.clone());
     tokio::task::spawn_blocking(move || extract_release(&from, &to))
         .await
         .map_err(err)??;
-    let _ = tokio::fs::remove_file(&archive_path).await;
-    let _ = tokio::fs::remove_dir_all(&dir).await;
-    tokio::fs::rename(&partial, &dir).await.map_err(err)?;
+    let _ = crate::platform::remove_file_retry(&archive_path);
+    let _ = crate::platform::remove_dir_all_retry(&dir);
+    crate::platform::rename_retry(&partial, &dir).map_err(err)?;
     Ok(dir)
 }
 
@@ -205,7 +279,7 @@ async fn server_jar(client: &reqwest::Client, version: &str) -> Result<PathBuf, 
         .pointer("/downloads/server")
         .ok_or_else(|| format!("Minecraft {version} has no server download"))?;
     let dest = versions_dir().join(version).join("server.jar");
-    install::download(
+    install::download_verified(
         client,
         server.get("url").and_then(|u| u.as_str()).unwrap_or_default(),
         &dest,
@@ -215,29 +289,80 @@ async fn server_jar(client: &reqwest::Client, version: &str) -> Result<PathBuf, 
     Ok(dest)
 }
 
-/// Runs the release's preparer and streams its output to `log`.
-async fn run_prepare(release: &Path, java_home: &Path, server: &Path, log: &Log) -> Result<(), String> {
-    let mut cmd = std::process::Command::new(release.join(prepare_name()));
+/// Resolves a real `JAVA_HOME` directory from a `java` executable (handles symlinks and skips
+/// Windows shim folders like `Oracle\Java\javapath` that lack `lib/`).
+fn resolve_java_home(java_bin: &Path) -> Option<PathBuf> {
+    let resolved = std::fs::canonicalize(java_bin).unwrap_or_else(|_| java_bin.to_path_buf());
+    let home = resolved.parent()?.parent()?;
+    if home.join("lib").is_dir() {
+        Some(home.to_path_buf())
+    } else {
+        None
+    }
+}
+
+/// Runs the release's preparer with explicit Minecraft/asset/Java paths so it succeeds even on a
+/// completely clean machine with only Fugo Launcher installed (no official launcher, no system Java).
+async fn run_prepare(
+    release: &Path,
+    version: &str,
+    resources_out: &Path,
+    java_home: &Path,
+    server: &Path,
+    log: &Log,
+) -> Result<(), String> {
+    let preparer = release.join(prepare_name());
+    if !preparer.is_file() {
+        return Err(format!("Preparer executable not found: {}", preparer.display()));
+    }
+    let version_dir = versions_dir().join(version);
+    let version_json = version_dir.join(format!("{version}.json"));
+    let client_jar = version_dir.join(format!("{version}.jar"));
+    let libs_dir = super::libraries_dir();
+    let assets_dir = super::assets_dir();
+
+    let mut cmd = std::process::Command::new(&preparer);
     cmd.current_dir(release)
         .env("JAVA_HOME", java_home)
         .args(["--prepare", "--root"])
         .arg(release)
         .arg("--minecraft-dir")
         .arg(mc_root())
+        .arg("--version-json")
+        .arg(&version_json)
+        .arg("--client-jar")
+        .arg(&client_jar)
+        .arg("--libraries-dir")
+        .arg(&libs_dir)
+        .arg("--assets-dir")
+        .arg(&assets_dir)
         .arg("--server-jar")
         .arg(server)
+        .arg("--java-home")
+        .arg(java_home)
+        .arg("--output")
+        .arg(resources_out)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::platform::no_window(&mut cmd);
     let log = log.clone();
-    let succeeded = tokio::task::spawn_blocking(move || -> Result<bool, String> {
+    let tail = tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
         let mut child = cmd.spawn().map_err(|e| format!("Could not start horizon-prepare: {e}"))?;
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let err_log = log.clone();
+        let err_lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let err_lines_bg = err_lines.clone();
         let errors = std::thread::spawn(move || {
             if let Some(stream) = stderr {
                 for line in BufReader::new(stream).lines().map_while(Result::ok) {
                     err_log(&line);
+                    if let Ok(mut buf) = err_lines_bg.lock() {
+                        if buf.len() >= 12 {
+                            buf.remove(0);
+                        }
+                        buf.push(line);
+                    }
                 }
             }
         });
@@ -247,18 +372,30 @@ async fn run_prepare(release: &Path, java_home: &Path, server: &Path, log: &Log)
             }
         }
         let _ = errors.join();
-        Ok(child.wait().map_err(err)?.success())
+        let status = child.wait().map_err(err)?;
+        if status.success() {
+            Ok(None)
+        } else {
+            let captured = err_lines
+                .lock()
+                .map(|b| b.join("\n"))
+                .unwrap_or_default();
+            Ok(Some(captured))
+        }
     })
     .await
     .map_err(err)??;
-    if succeeded {
-        Ok(())
-    } else {
-        Err("horizon-prepare did not finish; see the log above".into())
+    match tail {
+        None => Ok(()),
+        Some(stderr) if !stderr.trim().is_empty() => {
+            Err(format!("horizon-prepare failed:\n{stderr}"))
+        }
+        Some(_) => Err("horizon-prepare did not finish; see the log above".into()),
     }
 }
 
-/// Prepared game files for a release. Installs Minecraft from Mojang and prepares them once.
+/// Prepared game files for a release. Installs Minecraft and Java automatically when nothing but
+/// Fugo Launcher is on the computer, then prepares the resources once.
 pub async fn ensure_resources(
     client: &reqwest::Client,
     release: &Path,
@@ -269,45 +406,71 @@ pub async fn ensure_resources(
     if is_prepared(&resources) {
         return Ok(resources);
     }
+
+    // Self-heal: if `horizon-prepare` or `research-lock.json` is missing from `release` (partial
+    // extract, stripped folder, or antivirus removal), fetch a fresh Nightly release that has it.
+    let work_release = if !release.join(prepare_name()).is_file() || !release.join("research-lock.json").is_file() {
+        log("Horizon preparer not found; downloading the latest Horizon Nightly...");
+        ensure_release(client, log).await?
+    } else {
+        release.to_path_buf()
+    };
+    let resources = resources_in(&work_release);
+    if is_prepared(&resources) {
+        return Ok(resources);
+    }
+
     let lock: Lock = serde_json::from_slice(
-        &tokio::fs::read(release.join("research-lock.json")).await.map_err(err)?,
+        &tokio::fs::read(work_release.join("research-lock.json")).await.map_err(err)?,
     )
     .map_err(err)?;
     let version = lock.minecraft.version.clone();
 
     // The preparer accepts only the version file this release pins. Mojang's current one can
-    // differ (its asset index), so the pinned file is fetched by its hash and put in place first.
+    // differ (its asset index), so verify SHA-1 and replace any stale copy first.
     let pinned_url = format!(
         "https://piston-meta.mojang.com/v1/packages/{}/{version}.json",
         lock.minecraft.manifest_sha1
     );
     let version_file = versions_dir().join(&version).join(format!("{version}.json"));
-    install::download(client, &pinned_url, &version_file, Some(&lock.minecraft.manifest_sha1)).await?;
+    install::download_verified(client, &pinned_url, &version_file, Some(&lock.minecraft.manifest_sha1)).await?;
 
     log(&format!("Installing Minecraft {version} from Mojang..."));
-    install::install(client, &version, &release.join("game"), progress).await?;
+    install::install(client, &version, &work_release.join("game"), progress).await?;
     let server = server_jar(client, &version).await?;
 
     log(&format!("Finding Java {} for preparing...", lock.minecraft.java_major));
     let java = super::java::ensure_java(client, lock.minecraft.java_major, None, progress).await?;
-    let java_home = java
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("Java was found in an unexpected place")?
-        .to_path_buf();
+    // If the discovered system Java is a shim lacking `lib/` (e.g. Windows Oracle javapath),
+    // automatically install Fugo's own Temurin JDK so preparation works with zero manual setup.
+    let java_home = match resolve_java_home(&java) {
+        Some(home) => home,
+        None => {
+            log(&format!(
+                "System Java at {} is missing JDK libs; downloading managed Temurin {}...",
+                java.display(),
+                lock.minecraft.java_major
+            ));
+            let managed = super::java::ensure_managed_java(client, lock.minecraft.java_major, progress).await?;
+            resolve_java_home(&managed).ok_or_else(|| {
+                format!("Managed Java runtime at {} does not look like a full JDK (missing lib/)", managed.display())
+            })?
+        }
+    };
 
     log("Preparing the game files from your Minecraft (a minute or two)...");
     progress("Preparing game files", 0, 1);
-    run_prepare(release, &java_home, &server, log).await?;
+    run_prepare(&work_release, &version, &resources, &java_home, &server, log).await?;
     if !is_prepared(&resources) {
-        return Err("Preparing finished, but the game files are missing".into());
+        return Err(format!("Preparing finished, but {} is missing", resources.join("horizon-resources.json").display()));
     }
     progress("Preparing game files", 1, 1);
     Ok(resources)
 }
 
-/// The release, prepared, ready for a launch. When GitHub can't be reached, the newest Nightly
-/// already on this computer starts instead, so a prepared Horizon still plays offline.
+/// The release, prepared, ready for a launch. Works from a completely fresh machine containing
+/// only Fugo Launcher (auto-downloads Horizon, Minecraft, Java, and prepares resources).
+/// If downloading or preparing a newer Nightly fails, falls back to any prepared Nightly on disk.
 pub async fn ready(client: &reqwest::Client, progress: &Progress, log: &Log) -> Result<(PathBuf, PathBuf), String> {
     let _install = install_lock().lock().await;
     // A fresh install: the Nightly and its prepared files that came with Fugo are copied in and
@@ -334,7 +497,28 @@ pub async fn ready(client: &reqwest::Client, progress: &Progress, log: &Log) -> 
             None => return Err(reason),
         },
     };
-    let resources = ensure_resources(client, &release, progress, log).await?;
+    let resources = resources_in(&release);
+    // Self-heal: if `horizon-prepare` or `research-lock.json` is missing from `release` (partial
+    // extract, stripped folder, or antivirus removal), fetch a fresh Nightly release that has it.
+    if !is_prepared(&resources)
+        && (!release.join(prepare_name()).is_file() || !release.join("research-lock.json").is_file())
+    {
+        log("Horizon preparer not found; downloading the latest Horizon Nightly...");
+        let fresh = ensure_release(client, log).await?;
+        let fresh_res = ensure_resources(client, &fresh, progress, log).await?;
+        return Ok((fresh.join(binary_name()), fresh_res));
+    }
+    let resources = match ensure_resources(client, &release, progress, log).await {
+        Ok(resources) => resources,
+        Err(reason) => match newest_prepared_in(&releases_dir()) {
+            Some(fallback) => {
+                log(&format!("{reason}. Starting the prepared Horizon Nightly already on this computer."));
+                let fallback_res = resources_in(&fallback);
+                return Ok((fallback.join(binary_name()), fallback_res));
+            }
+            None => return Err(reason),
+        },
+    };
     Ok((release.join(binary_name()), resources))
 }
 
@@ -370,11 +554,11 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
 /// Copies a bundled Nightly into the launcher's folders. It's built under a partial name first,
 /// so an interrupted copy is never mistaken for a finished one.
 fn install_bundled(from: &Path, to: &Path) -> Result<(), String> {
-    let partial = to.with_extension("partial");
-    let _ = std::fs::remove_dir_all(&partial);
+    let partial = crate::platform::temp_sibling(to, "bundled");
+    let _ = crate::platform::remove_dir_all_retry(&partial);
     copy_tree(from, &partial)?;
-    let _ = std::fs::remove_dir_all(to);
-    std::fs::rename(&partial, to).map_err(err)
+    let _ = crate::platform::remove_dir_all_retry(to);
+    crate::platform::rename_retry(&partial, to).map_err(err)
 }
 
 /// The newest Nightly folder under `root` that has its game binary and prepared files.
@@ -489,9 +673,11 @@ async fn check_once(app: &AppHandle) {
     }
 }
 
-/// Starts the background updater on its own thread: a check now, then one every [`CHECK_EVERY`].
+/// Starts the background updater on its own thread: waits briefly so it never competes with
+/// launcher cold start, then checks once every [`CHECK_EVERY`].
 pub fn spawn_updater(app: AppHandle) {
     std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(15));
         let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
             Ok(runtime) => runtime,
             Err(e) => {
@@ -606,6 +792,58 @@ mod offline_tests {
         assert!(is_prepared(&resources_in(&to)));
         assert!(to.join("deep/file.txt").is_file());
         assert!(!root.join("data/nightly-bundled0000.partial").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resources_in_reads_version_from_research_lock() {
+        let root = scratch("lock-version");
+        std::fs::write(
+            root.join("research-lock.json"),
+            r#"{"minecraft":{"version":"26.4.1","java_major":25,"manifest_sha1":"abc"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            resources_in(&root),
+            root.join(".local").join("horizon-client").join("26.4.1")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn zip_archive_extracts_even_without_zip_extension() {
+        use std::io::Write;
+        let root = scratch("zip-magic");
+        let archive = root.join("nightly.archive");
+        let dest = root.join("out");
+        {
+            let file = std::fs::File::create(&archive).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            zip.start_file("horizon-windows-x64/horizon-client.exe", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"mz-dummy").unwrap();
+            zip.finish().unwrap();
+        }
+        extract_release(&archive, &dest).unwrap();
+        assert_eq!(std::fs::read(dest.join("horizon-client.exe")).unwrap(), b"mz-dummy");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_java_home_rejects_shim_without_lib_dir() {
+        let root = scratch("java-shim");
+        let shim_bin = root.join("javapath");
+        std::fs::create_dir_all(&shim_bin).unwrap();
+        let shim_exe = shim_bin.join("java.exe");
+        std::fs::write(&shim_exe, b"").unwrap();
+        assert_eq!(resolve_java_home(&shim_exe), None);
+
+        let jdk_bin = root.join("jdk-25").join("bin");
+        let jdk_lib = root.join("jdk-25").join("lib");
+        std::fs::create_dir_all(&jdk_bin).unwrap();
+        std::fs::create_dir_all(&jdk_lib).unwrap();
+        let jdk_exe = jdk_bin.join("java.exe");
+        std::fs::write(&jdk_exe, b"").unwrap();
+        assert_eq!(resolve_java_home(&jdk_exe), Some(root.join("jdk-25")));
         let _ = std::fs::remove_dir_all(&root);
     }
 

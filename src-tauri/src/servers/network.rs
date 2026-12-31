@@ -1181,7 +1181,7 @@ pub async fn spawn_tunneler(
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "Custom tunneler command is empty.".to_string())?;
             let expanded = raw.replace("{port}", &port.to_string());
-            let parts: Vec<&str> = expanded.split_whitespace().collect();
+            let parts = crate::platform::split_command_args(&expanded);
             let (bin, args) = parts
                 .split_first()
                 .ok_or_else(|| "Invalid custom tunneler command.".to_string())?;
@@ -1195,6 +1195,7 @@ pub async fn spawn_tunneler(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::platform::no_window_tokio(&mut cmd);
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Could not start tunneler '{tool}': {e}"))?;

@@ -45,23 +45,34 @@ pub async fn list_versions(client: &reqwest::Client, loader: &str, mc_version: &
 }
 
 /// Makes sure the loader's version for `mc_version` is installed on disk and returns its id.
-/// `requested` picks a build; None takes the newest stable one. Needs the network the first
-/// time; after that, an installed copy works offline.
-pub async fn ensure_profile(
+/// Cache-first: if a matching profile is already installed (with both its JSON and client JAR),
+/// it is reused immediately with ZERO network requests so Fabric launches don't stall on DNS/HTTP.
+/// Returns `(version_id, cache_hit)`.
+pub async fn ensure_profile_cached(
     client: &reqwest::Client,
     loader: &str,
     mc_version: &str,
     requested: Option<&str>,
     progress: &dyn Fn(&str, usize, usize),
-) -> Result<String, String> {
+) -> Result<(String, bool), String> {
     let base = meta_base(loader).ok_or_else(|| format!("{loader} is not supported yet"))?;
     let requested = requested.map(str::trim).filter(|v| !v.is_empty());
+
+    // Fast path: check disk BEFORE touching the network.
+    if let Some(existing) = installed_profile(loader, mc_version, requested) {
+        let dir = versions_dir().join(&existing);
+        if dir.join(format!("{existing}.json")).is_file() && dir.join(format!("{existing}.jar")).is_file() {
+            return Ok((existing, true));
+        }
+    }
 
     let profile = match fetch_profile(client, base, loader, mc_version, requested).await {
         Ok(profile) => profile,
         Err(network_error) => {
-            // Offline: fall back to a copy already installed for this Minecraft version.
-            return installed_profile(loader, mc_version, requested).ok_or(network_error);
+            // Offline fallback: accept an installed profile JSON if present.
+            return installed_profile(loader, mc_version, requested)
+                .map(|id| (id, true))
+                .ok_or(network_error);
         }
     };
     let id = profile
@@ -74,30 +85,47 @@ pub async fn ensure_profile(
     let json_file = dir.join(format!("{id}.json"));
     let jar = dir.join(format!("{id}.jar"));
     if json_file.is_file() && jar.is_file() {
-        return Ok(id);
+        return Ok((id, true));
     }
 
     progress("Loader", 0, 1);
     let parent = version_json(client, mc_version).await?;
     let merged = merge(&parent, &profile);
 
-    // The vanilla client jar is the loader's client jar too.
-    let client_info = parent
-        .pointer("/downloads/client")
-        .ok_or_else(|| format!("Version {mc_version} has no client download"))?;
-    install::download(
-        client,
-        client_info.get("url").and_then(Value::as_str).unwrap_or_default(),
-        &jar,
-        client_info.get("sha1").and_then(Value::as_str),
-    )
-    .await?;
+    // Copy the vanilla client jar locally when already downloaded; otherwise fetch it.
+    let vanilla_jar = versions_dir().join(mc_version).join(format!("{mc_version}.jar"));
+    if vanilla_jar.is_file() && vanilla_jar.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+        tokio::fs::create_dir_all(&dir).await.map_err(err)?;
+        tokio::fs::copy(&vanilla_jar, &jar).await.map_err(err)?;
+    } else {
+        let client_info = parent
+            .pointer("/downloads/client")
+            .ok_or_else(|| format!("Version {mc_version} has no client download"))?;
+        install::download(
+            client,
+            client_info.get("url").and_then(Value::as_str).unwrap_or_default(),
+            &jar,
+            client_info.get("sha1").and_then(Value::as_str),
+        )
+        .await?;
+    }
 
-    tokio::fs::create_dir_all(&dir).await.map_err(err)?;
-    let text = serde_json::to_string_pretty(&merged).map_err(err)?;
-    tokio::fs::write(&json_file, text).await.map_err(err)?;
+    let text = serde_json::to_vec_pretty(&merged).map_err(err)?;
+    crate::platform::atomic_write_async(json_file, text).await?;
     progress("Loader", 1, 1);
-    Ok(id)
+    Ok((id, false))
+}
+
+pub async fn ensure_profile(
+    client: &reqwest::Client,
+    loader: &str,
+    mc_version: &str,
+    requested: Option<&str>,
+    progress: &dyn Fn(&str, usize, usize),
+) -> Result<String, String> {
+    ensure_profile_cached(client, loader, mc_version, requested, progress)
+        .await
+        .map(|(id, _)| id)
 }
 
 async fn fetch_profile(
@@ -134,6 +162,14 @@ async fn fetch_profile(
     .await
 }
 
+/// Compares loader version strings numerically segment-by-segment (so `0.16.10` > `0.16.9`).
+fn version_key(version: &str) -> Vec<u64> {
+    version
+        .split(['.', '-', '+'])
+        .filter_map(|p| p.parse::<u64>().ok())
+        .collect()
+}
+
 /// An installed copy of this loader for `mc_version`: the requested build, or else the newest one.
 fn installed_profile(loader: &str, mc_version: &str, requested: Option<&str>) -> Option<String> {
     let installed = |name: &str| versions_dir().join(name).join(format!("{name}.json")).is_file();
@@ -149,7 +185,11 @@ fn installed_profile(loader: &str, mc_version: &str, requested: Option<&str>) ->
         .map(|e| e.file_name().to_string_lossy().to_string())
         .filter(|name| name.starts_with(&prefix) && name.ends_with(&suffix) && installed(name))
         .collect();
-    found.sort();
+    found.sort_by(|a, b| {
+        let va = a.strip_prefix(&prefix).and_then(|s| s.strip_suffix(&suffix)).unwrap_or(a);
+        let vb = b.strip_prefix(&prefix).and_then(|s| s.strip_suffix(&suffix)).unwrap_or(b);
+        version_key(va).cmp(&version_key(vb)).then_with(|| a.cmp(b))
+    });
     found.pop()
 }
 
@@ -248,5 +288,12 @@ mod tests {
     fn library_key_drops_the_version() {
         assert_eq!(library_key("org.lwjgl:lwjgl:3.3.3:natives-linux"), "org.lwjgl:lwjgl:natives-linux");
         assert_eq!(library_key("org.ow2.asm:asm:9.6"), "org.ow2.asm:asm");
+    }
+
+    #[test]
+    fn loader_version_key_sorts_numerically() {
+        assert!(super::version_key("0.16.10") > super::version_key("0.16.9"));
+        assert!(super::version_key("0.17.0") > super::version_key("0.16.10"));
+        assert!(super::version_key("0.16.2") > super::version_key("0.9.3"));
     }
 }
