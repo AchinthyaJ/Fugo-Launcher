@@ -113,6 +113,22 @@ pub fn temp_sibling(dest: &Path, tag: &str) -> PathBuf {
     }
 }
 
+/// Strips the Windows extended-length verbatim prefix (`\\?\` or `\\?\UNC\`) returned by
+/// `std::fs::canonicalize()`, because Java (`JAVA_HOME`) and many Windows tools reject it.
+pub fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let s = path.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path
+}
+
 /// Atomically writes `bytes` to `dest` by writing a sibling temp file, syncing, closing the
 /// handle before rename (required on Windows), and retrying transient NTFS locks.
 pub fn atomic_write(dest: &Path, bytes: &[u8]) -> Result<(), String> {

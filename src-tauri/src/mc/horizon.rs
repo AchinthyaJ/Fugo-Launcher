@@ -289,10 +289,13 @@ async fn server_jar(client: &reqwest::Client, version: &str) -> Result<PathBuf, 
     Ok(dest)
 }
 
-/// Resolves a real `JAVA_HOME` directory from a `java` executable (handles symlinks and skips
+/// Resolves a real `JAVA_HOME` directory from a `java` executable (handles symlinks, strips
+/// Windows `\\?\` verbatim prefixes so `JAVA_HOME` works in Java/external tools, and skips
 /// Windows shim folders like `Oracle\Java\javapath` that lack `lib/`).
 fn resolve_java_home(java_bin: &Path) -> Option<PathBuf> {
-    let resolved = std::fs::canonicalize(java_bin).unwrap_or_else(|_| java_bin.to_path_buf());
+    let resolved = std::fs::canonicalize(java_bin)
+        .map(crate::platform::strip_windows_verbatim)
+        .unwrap_or_else(|_| java_bin.to_path_buf());
     let home = resolved.parent()?.parent()?;
     if home.join("lib").is_dir() {
         Some(home.to_path_buf())
@@ -843,7 +846,10 @@ mod offline_tests {
         std::fs::create_dir_all(&jdk_lib).unwrap();
         let jdk_exe = jdk_bin.join("java.exe");
         std::fs::write(&jdk_exe, b"").unwrap();
-        assert_eq!(resolve_java_home(&jdk_exe), Some(root.join("jdk-25")));
+        let expected = std::fs::canonicalize(root.join("jdk-25"))
+            .map(crate::platform::strip_windows_verbatim)
+            .unwrap_or_else(|_| root.join("jdk-25"));
+        assert_eq!(resolve_java_home(&jdk_exe), Some(expected));
         let _ = std::fs::remove_dir_all(&root);
     }
 
